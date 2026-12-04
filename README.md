@@ -172,18 +172,17 @@ ui/     MainTab, AnalysisPanel, ResultsPanel, MessageWindow (evidencia), CryptoP
 util/   Json, Redactor
 ```
 
-## 4c. Captura de evidencia sobre Burp (v0.4.2)
-En la ventana de evidencia (doble clic en un resultado), **Copiar captura** y **Guardar PNG** toman una **captura de pantalla real
-de la ventana de Burp** (con la ventana de evidencia encima) para que el informe muestre que la prueba se hizo con Burp. No se
-genera una imagen nueva. También en clic derecho → *Copiar captura de Burp con recuadros (evidencia)*.
+## 4c. Captura de evidencia (v0.4.2)
+En la ventana de evidencia (doble clic en un resultado), **Copiar captura** y **Guardar PNG** capturan esa ventana tal como se ve
+(encabezado de la prueba + request | response en los editores de Burp), sin la ventana de atrás ni la barra de botones.
+**Copiar** no muestra diálogo: el botón indica "✔ Copiada" un momento y la imagen queda en el portapapeles (Ctrl+V).
+También en clic derecho → *Copiar captura con recuadros (evidencia)*.
 Con la casilla **Recuadros** (marcada por defecto) se dibujan sobre la captura:
-- **Naranja**: barra de Burp Suite (identifica la herramienta).
-- **Color del resultado**: encabezado de la prueba (tipo y resultado), línea de estado HTTP y la parte de la respuesta que sostiene
-  el veredicto (indicador, error, valor reflejado, cabecera, mensaje de rechazo).
 - **Azul**: dónde se colocó el payload en el request (diferencia contra la línea base); además Burp lo resalta con su búsqueda.
   Si la prueba elimina una cabecera, la etiqueta lo indica (✂).
-- Las etiquetas se ubican en zonas vacías de la captura, con línea guía al recuadro.
-La captura usa la pantalla local (java.awt.Robot); nada sale de la máquina. Requiere que la ventana de Burp esté visible.
+- **Color del resultado**: código HTTP y la parte de la respuesta del servidor que sostiene el veredicto (indicador, error,
+  valor reflejado, cabecera, mensaje de rechazo).
+- Las etiquetas se ubican en zonas vacías, con línea guía al recuadro. La imagen se genera en memoria; nada sale de la máquina.
 
 ## 4d. "Qué se probó" en el informe exportado (v0.4.2)
 Cada detalle indica el **endpoint**, los **parámetros inyectados** agrupados por ubicación (Body, Request parameters (query),

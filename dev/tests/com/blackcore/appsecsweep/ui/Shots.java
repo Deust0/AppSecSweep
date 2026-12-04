@@ -27,6 +27,13 @@ public class Shots {
   @SuppressWarnings("unchecked") static <T> T proxy(Class<T> c, InvocationHandler h){ return (T)Proxy.newProxyInstance(Shots.class.getClassLoader(), new Class<?>[]{c}, h); }
   static String OUT = System.getProperty("shots.out", "/home/claude/manual-img/");
 
+  /** Como el editor de Burp: texto con scroll y campo de búsqueda abajo. */
+  static JPanel editorPanel(JTextArea t, JTextField find) {
+    JPanel p = new JPanel(new BorderLayout()); p.add(new JScrollPane(t), BorderLayout.CENTER);
+    JPanel s = new JPanel(new BorderLayout()); s.add(new JLabel(" Search: "), BorderLayout.WEST); s.add(find, BorderLayout.CENTER);
+    p.add(s, BorderLayout.SOUTH); return p;
+  }
+
   static JTextArea editorArea() { JTextArea a = new JTextArea(); a.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12)); a.setEditable(false); return a; }
 
   /** Ventana principal simulada de Burp (para capturas con pantalla virtual). */
@@ -45,8 +52,10 @@ public class Shots {
     Map<String,String> prefs = new HashMap<>();
     Preferences pr = proxy(Preferences.class, (p,m,a) -> switch (m.getName()) { case "getString" -> prefs.get(a[0]); case "setString" -> prefs.put((String)a[0],(String)a[1]); default -> null; });
     Object ui = proxy(burp.api.montoya.ui.UserInterface.class, (p,m,a) -> {
-      if (m.getName().equals("createHttpRequestEditor")) { JTextArea t = editorArea(); return proxy(burp.api.montoya.ui.editor.HttpRequestEditor.class, (p2,m2,a2) -> {
-          if (m2.getName().equals("uiComponent")) return new JScrollPane(t);
+      if (m.getName().equals("createHttpRequestEditor")) { JTextArea t = editorArea(); JTextField find = new JTextField(); JPanel ed = editorPanel(t, find);
+        return proxy(burp.api.montoya.ui.editor.HttpRequestEditor.class, (p2,m2,a2) -> {
+          if (m2.getName().equals("uiComponent")) return ed;
+          if (m2.getName().equals("setSearchExpression")) find.setText((String) a2[0]);
           if (m2.getName().equals("setRequest")) t.setText(new String(((HttpRequest)a2[0]).toByteArray().getBytes(), StandardCharsets.UTF_8).replace("\r",""));
           if (m2.getName().equals("setSearchExpression")) search(t, (String) a2[0]);
           return null; }); }

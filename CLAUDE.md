@@ -74,10 +74,11 @@ compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corr
 La v0.4.1 generaba una imagen sintética (`EvidenceImage`). Se conserva el release v0.4.1 en GitHub; no borrarlo.
 
 ## v0.4.2 — Captura real sobre Burp + "Qué se probó" resumido
-- `ui/BurpCapture`: captura de pantalla real (java.awt.Robot) de la ventana de Burp (`swingUtils().suiteFrame()`) con la
-  ventana de evidencia encima, y recuadros dibujados sobre la captura. **No generar imágenes nuevas** para la evidencia:
-  el usuario necesita evidenciar que se usa Burp. Ubica el texto con `JTextComponent.modelToView2D` dentro del editor; si no
-  lo encuentra, enmarca el panel. Resalta el payload con `HttpRequestEditor.setSearchExpression`.
+- `ui/BurpCapture`: captura SOLO la ventana de evidencia (panel `capture`: encabezado + editores de Burp, con `printAll`),
+  sin la ventana de Burp de atrás (el usuario no la quiere), y dibuja recuadros: payload, código HTTP y parte relevante de la
+  respuesta. Ubica el texto con `JTextComponent.modelToView2D` en el componente de texto más grande que lo contenga (ignora
+  el campo de búsqueda del editor); si no lo encuentra, enmarca el panel. Resalta el payload con `setSearchExpression`.
+- Copiar imagen/captura NO muestra diálogo de confirmación (`MessageWindow.flash` cambia el texto del botón un momento).
 - `ui/EvidenceText`: qué señalar (payload por diff contra la línea base, estado y evidencia de la respuesta).
 - `core/Analysis.tested()`: "sobre 1 endpoint", parámetros inyectados por ubicación y top 10 de payloads (`relevance()`).
 - `dev/Shots3.java`: capturas con pantalla virtual (`xvfb-run`) y una ventana "Burp" simulada.
