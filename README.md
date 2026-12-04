@@ -17,7 +17,7 @@ Cada prueba sale como evidencia: también lo que **sí** está controlado.
 
 ## 1. Compilar y cargar
 ```bash
-./gradlew jar                       # resultado: build/libs/appsec-sweep-0.4.0.jar
+./gradlew jar                       # resultado: build/libs/appsec-sweep-0.4.2.jar
 ```
 Burp → Extensions → Installed → Add → Java → selecciona el jar. Si ya tenías una versión anterior, quítala primero.
 
@@ -172,10 +172,23 @@ ui/     MainTab, AnalysisPanel, ResultsPanel, MessageWindow (evidencia), CryptoP
 util/   Json, Redactor
 ```
 
-## 4c. Captura anotada (v0.4.1)
-En la ventana de evidencia (doble clic en un resultado), **Copiar imagen** y **Guardar PNG** generan por defecto una imagen lista para el informe (casilla **Anotar**; desmárcala para la captura tal cual). También en clic derecho → *Copiar imagen anotada (evidencia)*.
-- Banda superior: resultado, **tipo de prueba**, endpoint, parámetro, payload, validación, esperado vs. obtenido.
-- **Azul**: dónde se colocó el payload (diferencia contra la línea base de la misma corrida). Cabeceras eliminadas se indican con ✂.
-- **Color del resultado**: línea de estado HTTP y la parte de la respuesta que sostiene el veredicto (indicador, error, valor reflejado, cabecera, mensaje de rechazo).
-- Gatekeepers con cifrado: se muestra el texto plano antes de cifrar y la respuesta descifrada.
-- Respuestas largas se recortan alrededor de lo marcado ("⋯ N líneas omitidas"). La imagen se genera en memoria; nada sale de la máquina.
+## 4c. Captura de evidencia sobre Burp (v0.4.2)
+En la ventana de evidencia (doble clic en un resultado), **Copiar captura** y **Guardar PNG** toman una **captura de pantalla real
+de la ventana de Burp** (con la ventana de evidencia encima) para que el informe muestre que la prueba se hizo con Burp. No se
+genera una imagen nueva. También en clic derecho → *Copiar captura de Burp con recuadros (evidencia)*.
+Con la casilla **Recuadros** (marcada por defecto) se dibujan sobre la captura:
+- **Naranja**: barra de Burp Suite (identifica la herramienta).
+- **Color del resultado**: encabezado de la prueba (tipo y resultado), línea de estado HTTP y la parte de la respuesta que sostiene
+  el veredicto (indicador, error, valor reflejado, cabecera, mensaje de rechazo).
+- **Azul**: dónde se colocó el payload en el request (diferencia contra la línea base); además Burp lo resalta con su búsqueda.
+  Si la prueba elimina una cabecera, la etiqueta lo indica (✂).
+- Las etiquetas se ubican en zonas vacías de la captura, con línea guía al recuadro.
+La captura usa la pantalla local (java.awt.Robot); nada sale de la máquina. Requiere que la ventana de Burp esté visible.
+
+## 4d. "Qué se probó" en el informe exportado (v0.4.2)
+Cada detalle indica el **endpoint**, los **parámetros inyectados** agrupados por ubicación (Body, Request parameters (query),
+Cabeceras, Cookies, Ruta…) y solo los **10 payloads más relevantes** (metacaracteres, palabras clave de inyección y casos
+límite; sean o no explotables) en lugar de la lista completa. Ejemplo:
+
+> Se enviaron 114 variante(s) sobre 1 endpoint (POST api-qa…/api/v1/pagos), inyectando en 7 parámetro(s) — Body: monto,
+> referencia, cuentaDestino… · Request parameters (query): origen, canal. Payloads más relevantes (10 de 65 distintos): `'` `<` `../` …

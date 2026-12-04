@@ -53,16 +53,9 @@ final class ToolActions {
             if (r.rr.response() != null) api.comparer().sendToComparer(r.rr.response().toByteArray());
         })));
         m.add(cmp);
-        m.add(item("Copiar imagen anotada (evidencia)", selection, rs -> {
-            Result r = rs.get(0);
-            boolean plain = r.requestPlain != null || r.responsePlain != null;
-            java.awt.image.BufferedImage img = EvidenceImage.render(r, store.baselineFor(r), store.display(r.endpoint), plain);
-            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.Transferable() {
-                @Override public java.awt.datatransfer.DataFlavor[] getTransferDataFlavors() { return new java.awt.datatransfer.DataFlavor[]{java.awt.datatransfer.DataFlavor.imageFlavor}; }
-                @Override public boolean isDataFlavorSupported(java.awt.datatransfer.DataFlavor f) { return java.awt.datatransfer.DataFlavor.imageFlavor.equals(f); }
-                @Override public Object getTransferData(java.awt.datatransfer.DataFlavor f) { return img; }
-            }, null);
-            info("Imagen anotada de la prueba #" + r.id + " copiada: pégala con Ctrl+V.");
+        m.add(item("Copiar captura de Burp con recuadros (evidencia)", selection, rs -> {
+            MessageWindow w = MessageWindow.open(api, store, this, rs, 0);
+            if (w != null) w.copyImage();
         }));
         m.addSeparator();
         JMenuItem org = item("Enviar al Organizer (anotado) → otras extensiones", selection, rs -> {

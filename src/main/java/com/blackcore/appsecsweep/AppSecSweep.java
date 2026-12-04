@@ -68,6 +68,6 @@ public class AppSecSweep implements BurpExtension {
         });
 
         api.extension().registerUnloadingHandler(() -> { engine.shutdown(); tab.shutdown(); });
-        api.logging().logToOutput("AppSec Sweep 0.4.1 cargado. Clic derecho sobre un request → AppSec Sweep → Ejecutar validaciones.");
+        api.logging().logToOutput("AppSec Sweep 0.4.2 cargado. Clic derecho sobre un request → AppSec Sweep → Ejecutar validaciones.");
     }
 }

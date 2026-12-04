@@ -25,9 +25,21 @@ public class Shots {
     public burp.api.montoya.core.ByteArray toByteArray(){ StringBuilder b=new StringBuilder("HTTP/1.1 "+code+" "+(code<300?"OK":code<500?"Bad Request":"Error")+"\r\n"); for(HttpHeader h:hs) b.append(h.name()+": "+h.value()+"\r\n"); return new Fake.B((b+"\r\n"+txt).getBytes(StandardCharsets.UTF_8)); } }
   record RR(HttpRequest request, HttpResponse response) implements HttpRequestResponse { public HttpRequestResponse withAnnotations(burp.api.montoya.core.Annotations a){return this;} }
   @SuppressWarnings("unchecked") static <T> T proxy(Class<T> c, InvocationHandler h){ return (T)Proxy.newProxyInstance(Shots.class.getClassLoader(), new Class<?>[]{c}, h); }
-  static String OUT = "/home/claude/manual-img/";
+  static String OUT = System.getProperty("shots.out", "/home/claude/manual-img/");
 
   static JTextArea editorArea() { JTextArea a = new JTextArea(); a.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12)); a.setEditable(false); return a; }
+
+  /** Ventana principal simulada de Burp (para capturas con pantalla virtual). */
+  static java.awt.Frame suiteFrame;
+
+  /** Como el editor de Burp: resalta las coincidencias de la búsqueda. */
+  static void search(JTextArea t, String s) {
+    t.getHighlighter().removeAllHighlights();
+    if (s == null || s.isEmpty()) return;
+    String txt = t.getText();
+    for (int i = txt.indexOf(s); i >= 0; i = txt.indexOf(s, i + 1))
+      try { t.getHighlighter().addHighlight(i, i + s.length(), new javax.swing.text.DefaultHighlighter.DefaultHighlightPainter(new Color(0xFFD54F))); } catch (Exception ignored) { }
+  }
 
   public static MontoyaApi api() {
     Map<String,String> prefs = new HashMap<>();
@@ -36,11 +48,13 @@ public class Shots {
       if (m.getName().equals("createHttpRequestEditor")) { JTextArea t = editorArea(); return proxy(burp.api.montoya.ui.editor.HttpRequestEditor.class, (p2,m2,a2) -> {
           if (m2.getName().equals("uiComponent")) return new JScrollPane(t);
           if (m2.getName().equals("setRequest")) t.setText(new String(((HttpRequest)a2[0]).toByteArray().getBytes(), StandardCharsets.UTF_8).replace("\r",""));
+          if (m2.getName().equals("setSearchExpression")) search(t, (String) a2[0]);
           return null; }); }
       if (m.getName().equals("createHttpResponseEditor")) { JTextArea t = editorArea(); return proxy(burp.api.montoya.ui.editor.HttpResponseEditor.class, (p2,m2,a2) -> {
           if (m2.getName().equals("uiComponent")) return new JScrollPane(t);
           if (m2.getName().equals("setResponse")) t.setText(new String(((HttpResponse)a2[0]).toByteArray().getBytes(), StandardCharsets.UTF_8).replace("\r",""));
           return null; }); }
+      if (m.getName().equals("swingUtils")) return proxy(burp.api.montoya.ui.swing.SwingUtils.class, (p3,m3,a3) -> m3.getName().equals("suiteFrame") ? suiteFrame : null);
       return null; });
     Object pers = proxy(Persistence.class, (p,m,a) -> m.getName().equals("preferences") ? pr : null);
     Object log = proxy(burp.api.montoya.logging.Logging.class, (p,m,a) -> null);
