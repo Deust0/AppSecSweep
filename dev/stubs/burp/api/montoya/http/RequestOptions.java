@@ -1,0 +1,1 @@
+package burp.api.montoya.http; public interface RequestOptions { RequestOptions withHttpMode(HttpMode m); RequestOptions withResponseTimeout(long ms); static RequestOptions requestOptions(){ return burp.api.montoya.testhooks.Hooks.reqOpts.get(); } }

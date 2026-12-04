@@ -1,0 +1,201 @@
+{
+  "modo": "AUTO",
+  "hilos": 3,
+  "retardoMs": 150,
+  "maxPruebas": 6000,
+  "soloEnScope": true,
+  "tarjeta": "HU-0000 Nombre de la historia o tarjeta de seguridad",
+  "rechazarCamposExtra": true,
+  "modulos": [
+    "CHARS",
+    "HEADERS",
+    "COOKIES",
+    "JSON_TYPES",
+    "BOUNDARY",
+    "INJECTION",
+    "PATH_TRAVERSAL",
+    "MASS_ASSIGNMENT",
+    "PARAM_POLLUTION",
+    "JSON_STRUCTURE",
+    "METHOD",
+    "AUTHZ",
+    "PATH_ID",
+    "ENCODED_ID",
+    "WEB_SECURITY",
+    "JWE_GATEKEEPER",
+    "DISCOVERY"
+  ],
+  "contrato": {
+    "campos": {
+      "identificacion": "^[0-9]{10,13}$",
+      "nombre": "^[A-Za-zÁÉÍÓÚáéíóúÑñ ]{1,60}$",
+      "monto": "^[0-9]{1,10}(\\.[0-9]{1,2})?$",
+      "cuentas[0].num": "^[0-9]{3,20}$"
+    },
+    "cabeceras": {
+      "x-channel": "^(APP|WEB|ATM|POS)$",
+      "x-guid": "^[0-9a-fA-F-]{36}$",
+      "x-device-ip": "^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)$"
+    }
+  },
+  "ambientes": [
+    {
+      "nombre": "QA APIM",
+      "hosts": [
+        "*.qa.apim.mibanco.test"
+      ],
+      "cabeceras": {
+        "x-api-key": "${env:ASW_QA_API_KEY}"
+      }
+    },
+    {
+      "nombre": "QA gatekeeper interno",
+      "hosts": [
+        "gk-qa.interno.mibanco.test",
+        "*.svc.cluster.local"
+      ],
+      "rutas": [
+        "/gk/"
+      ],
+      "jwe": {
+        "alg": "RSA-OAEP-256",
+        "enc": "A256GCM",
+        "kid": "qa-2026",
+        "llavePublica": "${file:llaves/qa/gatekeeper-public.pem}",
+        "llavePrivada": "/ruta/segura/llaves/qa/cliente-private.pem",
+        "formato": "JSON",
+        "campo": "payload.data",
+        "cifrarRequest": true,
+        "descifrarResponse": true
+      }
+    },
+    {
+      "nombre": "Testing público (JWE crudo)",
+      "hosts": [
+        "testing-api.mibanco.test"
+      ],
+      "jwe": {
+        "alg": "RSA-OAEP-256",
+        "enc": "A256GCM",
+        "llavePublica": "/ruta/llaves/testing/gatekeeper-cert.pem",
+        "llavePrivada": "/ruta/llaves/testing/cliente-private.pem",
+        "formato": "RAW"
+      }
+    },
+    {
+      "nombre": "QA gatekeeper híbrido (x-key / x-iv)",
+      "hosts": [
+        "gk-qa.mibanco.test"
+      ],
+      "rutas": [
+        "/gk/"
+      ],
+      "cabeceras": {
+        "x-api-key": "${env:ASW_QA_API_KEY}"
+      },
+      "hibrido": {
+        "algoritmo": "AES/GCM/NoPadding",
+        "bitsLlave": 256,
+        "bytesIv": 12,
+        "bitsTagGcm": 128,
+        "envolturaLlave": "RSA-OAEP-256",
+        "codificacion": "BASE64",
+        "nombreLlave": "x-key",
+        "nombreIv": "x-iv",
+        "ubicacionLlaveIv": "HEADER",
+        "cifrarIv": false,
+        "ubicacionCifrado": "BODY_JSON_FIELD",
+        "campo": "data",
+        "respuesta": "SAME_KEY",
+        "campoRespuesta": "",
+        "llavePublicaServidor": "/ruta/segura/llaves/qa/gatekeeper-public.pem",
+        "llavePrivadaCliente": "/ruta/segura/llaves/qa/cliente-private.pem",
+        "llavePrivadaServidor": ""
+      }
+    }
+  ],
+  "cabecerasObligatorias": [
+    "authorization",
+    "x-api-key",
+    "x-guid",
+    "x-session",
+    "x-channel",
+    "x-medium",
+    "x-device-ip",
+    "x-app"
+  ],
+  "cabecerasSoloApim": [
+    "x-api-key",
+    "ocp-apim-subscription-key"
+  ],
+  "canales": [
+    "APP",
+    "WEB",
+    "ATM",
+    "POS"
+  ],
+  "camposExtra": [
+    "isAdmin",
+    "role",
+    "accountId",
+    "customerId",
+    "status",
+    "userId"
+  ],
+  "sesionB": {},
+  "descubrimiento": {
+    "profundidadRuta": 2,
+    "listas": {
+      "spring": [
+        "actuator/refresh",
+        "actuator/restart"
+      ],
+      "todas": [
+        "internal/health",
+        "admin/console"
+      ]
+    }
+  },
+  "diccionario": {
+    "CHARS": "Validación de caracteres especiales en parámetros",
+    "HEADERS": "Validación de cabeceras obligatorias",
+    "COOKIES": "Gestión de sesión (cookies)",
+    "JSON_TYPES": "Validación de tipos de datos",
+    "MASS_ASSIGNMENT": "Asignación masiva de parámetros",
+    "PARAM_POLLUTION": "Contaminación de parámetros (HPP)",
+    "JSON_STRUCTURE": "Validación de estructura del mensaje",
+    "METHOD": "Métodos HTTP permitidos",
+    "AUTHZ": "Control de acceso horizontal/vertical",
+    "PATH_ID": "Referencia directa insegura a objetos",
+    "ENCODED_ID": "Referencia directa insegura a objetos (ID codificado)",
+    "WEB_SECURITY": "Configuración segura de cabeceras y cookies",
+    "JWE_GATEKEEPER": "Cifrado de mensajes (gatekeeper JWE)",
+    "DISCOVERY": "Exposición de recursos y archivos sensibles"
+  },
+  "rateLimit": {
+    "solicitudes": 30,
+    "concurrencia": 2,
+    "retardoMs": 0,
+    "permitirNoIdempotentes": false,
+    "probarEvasion": true
+  },
+  "smuggling": {
+    "timeoutMs": 7000
+  },
+  "payloadsExtra": {
+    "caracteres": [
+      "¤",
+      "⁣"
+    ],
+    "inyecciones": [
+      {
+        "categoria": "Plantilla interna",
+        "payload": "[[1337*13]]",
+        "indicadores": [
+          "17381"
+        ]
+      }
+    ],
+    "archivo": "payloads-personalizados.txt"
+  }
+}

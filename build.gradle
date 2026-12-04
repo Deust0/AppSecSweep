@@ -1,0 +1,22 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.blackcore'
+version = '0.4.1'
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    // Burp provee la API en tiempo de ejecución: compileOnly
+    compileOnly 'net.portswigger.burp.extensions:montoya-api:2025.+'
+}
+
+jar {
+    archiveFileName = "appsec-sweep-${version}.jar"
+}

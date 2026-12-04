@@ -1,0 +1,13 @@
+.gradle/
+build/
+out/
+bin/
+*.class
+*.log
+.idea/
+*.iml
+.vscode/
+.env
+.env.*
+*.jks
+*.keystore

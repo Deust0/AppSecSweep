@@ -1,0 +1,1 @@
+package burp.api.montoya.http; public interface HttpService { String host(); int port(); boolean secure(); static HttpService httpService(String h, int p, boolean s){ return burp.api.montoya.testhooks.Hooks.service.apply(new Object[]{h,p,s}); } }

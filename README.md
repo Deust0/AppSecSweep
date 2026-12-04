@@ -1,0 +1,181 @@
+# AppSec Sweep 0.4 — extensión de Burp Suite
+
+Pruebas iniciales automatizadas para tarjetas de seguridad sobre **APIs vía APIM, micros directos o en dominios,
+gatekeepers con JWE (internos, URL pública de testing o detrás de APIM) y aplicaciones web**.
+Cada prueba sale como evidencia: también lo que **sí** está controlado.
+
+| Color | Resultado | Significado |
+|---|---|---|
+| Rojo | ✖ Falla | Aceptó algo que debía rechazar, error 5xx, fuga de información, CORS inseguro, recurso sensible expuesto |
+| Amarillo | ⚠ Revisar | Comportamiento distinto sin conclusión automática (validar a mano) |
+| Verde | ✔ Control OK | El control funcionó → **evidencia de validación** |
+| Gris | ℹ Info | Igual a la línea base / informativo |
+| Naranja | Error de envío | Sin respuesta, fuera de scope o error de cifrado |
+
+> Usar solo en ambientes autorizados. Por defecto solo prueba requests **dentro del scope de Burp**.
+> PUT/PATCH/DELETE reales no se envían.
+
+## 1. Compilar y cargar
+```bash
+./gradlew jar                       # resultado: build/libs/appsec-sweep-0.4.0.jar
+```
+Burp → Extensions → Installed → Add → Java → selecciona el jar. Si ya tenías una versión anterior, quítala primero.
+
+## 2. Uso
+1. Agrega el host al **Target → Scope**.
+2. Clic derecho sobre uno o varios requests (Proxy, Repeater, Logger, Site map) → **AppSec Sweep → Ejecutar validaciones**.
+3. En el diálogo: **tarjeta / HU** (existente o nueva), perfil JSON (opcional), **tipo de objetivo** (Automático / APIM / Micro / Web),
+   **ambiente o gatekeeper**, tipos de prueba, velocidad, opciones de smuggling / rate limit y sesión B.
+4. Pestaña **AppSec Sweep**:
+   - **Resumen por endpoint**: matriz endpoint × tipo de prueba. Color = resultado más grave; números = pruebas por resultado;
+     abajo, cuántos endpoints se probaron con cada tipo. **Copiar imagen** (pegar con Ctrl+V en el informe) o **Guardar PNG**.
+     Clic en un endpoint → abre sus pruebas en Resultados.
+   - **Análisis por tipo**: árbol Tarjeta → Corrida → Endpoint → Tipo de prueba → Respuesta. Las pruebas del mismo tipo que recibieron
+     la misma respuesta (status + cuerpo normalizado + resultado) forman un grupo, con su detalle redactado (sección 2c).
+   - **Resultados**: tabla ordenada por tarjeta → corrida → endpoint → tipo → parámetro, con filtros y visor Request · Response ·
+     Texto plano (cifrado) · Detalle. **Doble clic** abre la ventana de evidencia (sección 2d).
+   - **Tarjetas e historial**: árbol Tarjeta/HU → endpoints con conteos. Crear, renombrar, mover endpoints entre tarjetas,
+     alias de endpoints, eliminar selección o **borrar todo el historial**.
+   - En el encabezado: **Tarjeta / HU activa** (filtra Resumen, Resultados, contadores y exportaciones) y
+     **Enmascarar secretos al copiar/exportar** (activado por defecto).
+
+   - **Cifrado**: perfiles de cifrado por ambiente (híbrido x-key/x-iv o JWE), con carga de llaves y botón *Probar cifrado* (sección 4b).
+
+## 2b. Historial y tarjetas
+Cada prueba se guarda automáticamente en un **historial local cifrado**, fuera del proyecto de Burp:
+`~/.appsec-sweep` (Windows: `C:\Users\<usuario>\.appsec-sweep`). Sobrevive a cerrar Burp, cerrar sesión, cambiar de proyecto o usar
+proyectos temporales (Burp Community). Cada registro va cifrado con AES-256-GCM; la llave aleatoria está en `.key` dentro de esa carpeta.
+Si el proyecto de Burp tenía historial de la v0.3, se importa automáticamente la primera vez. Al cargar la extensión, el historial vuelve
+con sus tarjetas, alias y perfiles de cifrado. Cada resultado pertenece a una tarjeta/HU:
+se asigna en el diálogo y se puede cambiar después (clic derecho en Resultados → *Mover a tarjeta / HU…* o *Mover el endpoint completo…*,
+o desde la pestaña Tarjetas e historial). El título del PNG del resumen es, por defecto, el nombre de la tarjeta activa.
+
+## 2c. Clasificación por tipo de prueba y respuesta
+En una corrida de 1.000 requests no se revisan 1.000 filas: la pestaña **Análisis por tipo** agrupa por endpoint y tipo de prueba todas
+las pruebas que obtuvieron la misma respuesta. Para cada grupo se genera un detalle predeterminado según el tipo de validación:
+
+- **Descripción de la prueba** y **tipo de validación** (con referencias OWASP API 2023 / Top 10 2025 / WSTG / ASVS).
+- **Qué se probó**: todos los caracteres o payloads del grupo, por parámetro (ej. *monto: valor base «150.75» + ' " ` < > ; …*).
+- **Respuesta obtenida**: status, tamaño y cuerpo, y en cuántas pruebas se repitió.
+- **Por qué no fue vulnerable** (Control OK) o **por qué sí es / podría ser vulnerable** (Falla / Revisar), más el riesgo residual.
+- **Impacto** y **recomendación**.
+
+Al seleccionar un tipo de prueba se ve el resumen de todos sus grupos y la conclusión. **Copiar detalle (Markdown)** y
+**Exportar informe…** generan el texto para Confluence o el informe, del grupo, del tipo, del endpoint, de la corrida o de toda la tarjeta.
+
+## 2d. Ventana de evidencia y Burp2Confluence
+Doble clic en una prueba (en Resultados o en Análisis por tipo) abre una ventana con **request y response lado a lado** (editores de Burp)
+y los datos de la prueba arriba: resultado, tipo, parámetro, payload, endpoint, tarjeta, corrida, status y motivo.
+Botones: Anterior/Siguiente (Alt+← / Alt+→), **Enviar a Burp2Confluence**, Enviar a Repeater, **Copiar imagen** (pegar con Ctrl+V),
+Guardar PNG, Copiar texto, Vertical/Horizontal y *Ver texto plano (cifrado)* para gatekeepers.
+
+**Enviar a Burp2Confluence** (también con clic derecho en cualquier prueba): Burp no permite que una extensión ejecute el menú de otra,
+así que AppSec Sweep deja cada evidencia en el **Organizer** con request, response y una nota con la validación del diccionario.
+Desde ahí: seleccionar → clic derecho → **Extensions → Burp2Confluence**, igual que en Repeater pero con la response incluida.
+No requiere cambios en Burp2Confluence. *(Opcional: si algún día Burp2Confluence registra en la JVM
+`System.getProperties().put("burp2confluence.ingest", consumer)` con un `java.util.function.Consumer<Map<String,Object>>`,
+AppSec Sweep le enviará directo `request`, `response` (bytes), `host`, `port`, `secure`, `validation`, `verdict`, `title`, `note` y `card`.)*
+
+## 3. Puntos de inserción (marcadores)
+Por defecto se prueban todos los parámetros (JSON, query, form, cookies). Para limitarlo:
+- Encierra los valores con **§valor§** (como en Intruder) en la URL, una cabecera o el cuerpo, o
+- **Selecciona el texto** en el editor del request y haz clic derecho → AppSec Sweep.
+
+Con marcadores, el fuzzing de valores (caracteres, tipos e IDs codificados) se hace **solo** en esos puntos.
+El payload se codifica según el contexto: URL-encode en query/form, escape JSON dentro de comillas, token crudo en valores
+JSON sin comillas (null, [], {}, números) y sin saltos de línea en cabeceras.
+
+## 4. Gatekeeper JWE
+Configura un ambiente con `jwe` en el perfil (ver `perfil-ejemplo.json`):
+- `llavePublica`: llave pública **del gatekeeper** (PEM `PUBLIC KEY`, `RSA PUBLIC KEY` o certificado) → cifra los requests.
+- `llavePrivada`: llave privada **del cliente** en ese ambiente (PEM PKCS#8 o PKCS#1, sin contraseña) → descifra las respuestas.
+- `alg`: RSA-OAEP-256 · RSA-OAEP · RSA1_5 · dir (`secretoCompartidoBase64`). `enc`: A128/192/256GCM · A128CBC-HS256 · A192CBC-HS384 · A256CBC-HS512.
+- `formato`: `RAW` (el cuerpo es el JWE) o `JSON` con `campo` (admite rutas anidadas, ej. `payload.data`; se conservan los demás campos del envoltorio).
+- La respuesta se descifra sola si trae un JWE (crudo o en **cualquier** campo del JSON).
+
+Flujo: la extensión descifra el request capturado (si la llave lo permite) o te pide el **texto plano**; todas las pruebas se
+hacen sobre el texto plano y se **cifran en cada envío**. La pestaña "Texto plano (JWE)" muestra lo enviado y lo recibido.
+Pruebas propias del gatekeeper: texto plano sin cifrar, ciphertext/tag/encabezado alterados, `alg: none`, llave incorrecta,
+alg/enc no configurados (downgrade a RSA1_5), `kid` manipulado, JWE truncado/vacío y reenvío (replay).
+Herramienta manual: clic derecho → AppSec Sweep → **Ver JWE en texto plano / recifrar a Repeater**.
+
+## 4b. Cifrado híbrido (x-key / x-iv) — pestaña Cifrado
+Para gatekeepers que cifran cada request con una llave AES y un IV nuevos:
+
+| Opción | Valores |
+| --- | --- |
+| Cifrado simétrico | AES/GCM/NoPadding, AES/CBC/PKCS5Padding, AES/CTR/NoPadding (y ECB solo para compatibilidad) |
+| Llave AES / IV / tag GCM | 128-192-256 bits / 12 o 16 bytes / 96-128 bits |
+| Cifrado de la llave (RSA) | RSA-OAEP-256, RSA-OAEP (SHA-1), RSA-OAEP-256 con MGF1-SHA1, RSA PKCS#1 v1.5 |
+| Codificación | Base64, Base64URL, Hex |
+| Nombres y ubicación | `x-key` / `x-iv` (configurables) en cabeceras o en parámetros de query; IV en claro o cifrado con RSA |
+| Texto cifrado en | body completo, campo JSON (admite `a.b`), parámetro de query o parámetro form |
+| Respuesta | misma llave/IV del request, x-key/x-iv propios de la respuesta (llave privada del cliente) o sin cifrar |
+| Llaves | pública del gatekeeper (obligatoria), privada del cliente, privada del gatekeeper de QA (opcional, descifra capturas) |
+
+Por cada prueba se genera una llave e IV nuevos, se cifra el texto plano, se arma x-key/x-iv y se coloca el texto cifrado donde corresponde:
+no hay que cifrar nada a mano. Si la llave privada del gatekeeper de QA no está disponible, al iniciar la corrida se pide el texto plano.
+El texto plano siempre se edita como cuerpo (aunque en el cable viaje en un parámetro), así los marcadores §…§ y el fuzzing JSON funcionan igual.
+**Probar cifrado** hace una ida y vuelta y verifica si la llave privada cargada corresponde a la pública.
+Pruebas propias del gatekeeper híbrido: sin cifrar, sin x-key / x-iv, vacíos, no decodificables, intercambiados, x-key de otra sesión,
+IV y texto cifrado alterados, cifrado truncado, IV de longitud incorrecta, x-key con otra llave pública o con PKCS#1 v1.5, y replay.
+
+## 5. Tipos de prueba
+| Tipo | Qué hace | Referencia |
+|---|---|---|
+| Caracteres | 40 caracteres uno a uno + vacío + 5000 caracteres; sondas de reflejo en web | API8:2023, A05:2025, WSTG-INPV |
+| Cabeceras | Eliminar, vaciar, alterar, duplicar x-*/Authorization; cruce de canal; IP/Host falsos | API2/API8:2023, WSTG-ATHN |
+| Cookies | Eliminar/alterar/truncar la cookie de sesión (debe rechazar o redirigir al login) | A07:2025, WSTG-SESS |
+| Tipos | null, arreglo, objeto, booleano, 0, -1, número enorme, desborde, número↔texto | API8:2023, A08:2025 |
+| Valores límite | Números (negativos, cero, int32/int64 ±1, científica, NaN), fechas inválidas, correos, literales; **montos negativos/cero** se marcan para revisar | API6:2023, WSTG-BUSL |
+| Inyecciones | SSTI/EL (12 motores), SQL por error, NoSQL, comandos (aritmética, sin sleep), LDAP, XPath, CRLF, cadena de formato, redirección abierta, SSRF local, XXE con entidad interna, prototype pollution | A05:2025, API8/API7:2023, WSTG-INPV |
+| Path traversal | `../` (3/6/10 niveles), `..\`, `%2e%2e%2f`, doble codificación, `..%2f`, `..%5c`, `....//`, UTF-8 overlong, `..;/` (Tomcat), byte nulo + extensión, rutas absolutas, `file://`; en parámetros tipo archivo, JSON, marcadores y en la **ruta** (recursos estáticos y bypass de normalización `..;/`, `%2e%2e;/`, off-by-slash de Nginx) | A01:2025, WSTG-ATHZ-01 |
+| Asig. masiva | Campos/parámetros extra en JSON (raíz y objetos anidados), query (GET) y form (POST) | API3:2023 |
+| Param. pollution | Parámetro duplicado al inicio/final, notación `[]`, `%26` codificado, lista con comas; clave JSON duplicada y escalar→arreglo | WSTG-INPV-04 |
+| Estructura | JSON truncado, raíz arreglo, anidamiento x2000, cuerpo vacío, Content-Type distinto | API4/API8:2023 |
+| Métodos | TRACE, OPTIONS, HEAD, GET/POST no definidos, X-HTTP-Method-Override | API8:2023, WSTG-CONF-06 |
+| Autorización | Mismo request con la sesión B | API1/API5:2023, WSTG-ATHZ |
+| IDs ruta | IDs numéricos/UUID de la ruta ±1, 0 | API1:2023 |
+| IDs codificados | Detecta Base64/Base64URL/hex/GID (ej. `gid://app/Modelo/123`), altera el número y recodifica con el mismo formato | API1:2023, A01:2025 |
+| Seguridad web | HSTS, CSP, clickjacking, nosniff, Referrer-Policy, Cache-Control, versión del servidor, flags de cookies; CORS con orígenes no confiables | A02:2025, API8:2023 |
+| Gatekeeper JWE | Ver sección 4 | A04:2025, API8:2023 |
+| Smuggling | Técnica por tiempos sobre HTTP/1.1: CL.TE y TE.CL con 9 variantes de Transfer-Encoding (espacios, tabulación, xchunked, mayúsculas, listas, duplicado, obs-fold, LF). Secuencial, con confirmación 2/2 y request de control; si hay CL.TE no envía TE.CL. No cubre H2.CL/H2.TE | WSTG-INPV-15 |
+| Rate limit | Ráfaga acotada (5–200, concurrencia 1–5) que se detiene en la primera limitación; mide 429/503 + Retry-After, cabeceras RateLimit/X-RateLimit (incluye contador que no baja) y evasión con X-Forwarded-For, X-Real-IP, X-Client-IP, True-Client-IP, Forwarded, x-device-ip… con request de control. Solo GET/HEAD/OPTIONS salvo autorización | API4:2023, WSTG-BUSL-05 |
+| Directorios | Identifica la tecnología (Spring Boot, Tomcat, PHP, Laravel, Nginx, Apache, ASP.NET, Node, Next, Django, Rails, WordPress…) y prueba ~300 rutas sensibles (actuator completo, .git, .env*, respaldos SQL/ZIP, swagger/openapi, consolas de administración, jolokia, eureka…) en la raíz y en los prefijos del servicio, comparando contra la respuesta "no encontrado" | API9:2023, A02:2025, WSTG-CONF-04/05 |
+
+## 5b. Diccionarios propios y secretos en el perfil
+- `payloadsExtra.caracteres`: caracteres adicionales para el fuzzing uno a uno.
+- `payloadsExtra.inyecciones`: `{categoria, payload, indicadores[]}`; si un indicador aparece en la respuesta → Falla.
+- `payloadsExtra.archivo`: archivo de texto (un payload por línea, relativo al perfil).
+- Cualquier valor del perfil admite `${env:VARIABLE}` o `${file:ruta}` para no escribir llaves ni API keys en el archivo.
+  El perfil de ejemplo usa estas referencias: define `ASW_QA_API_KEY` y ajusta las rutas antes de usarlo.
+
+## 6. Enviar a otras herramientas y extensiones
+Clic derecho en Resultados: Repeater, Intruder, Comparer, **Organizer (anotado)**, Site map, copiar evidencia, copiar como curl.
+Burp solo muestra los menús de otras extensiones (Burp2Confluence, etc.) dentro de sus propias herramientas: envía al
+**Organizer** y desde ahí usa clic derecho → Extensions.
+
+## 6b. Seguridad
+Todo queda en local: ver `SECURITY.md` (flujo de datos, revisión y correcciones).
+
+## 7. Estructura del código
+```
+AppSecSweep.java          punto de entrada y menú contextual
+core/   Profile, Environment, Transport (cifrado JWE/híbrido en el cable), Engine, Classifier, TestCase, Result,
+        Analysis (agrupación por tipo y respuesta), Narratives (mensajes por tipo de validación), SmugglingProbe, RateLimitProbe
+crypto/ Jwe, Hybrid (AES + RSA, x-key / x-iv), Pem
+modules/ Payloads (diccionarios), HybridTests, InputMutators, Boundary, Injections, PathTraversal, ParamPollution, RequestMutators,
+        EncodedIds, Markers, WebChecks, JweTests, TechFingerprint, Discovery
+ui/     MainTab, AnalysisPanel, ResultsPanel, MessageWindow (evidencia), CryptoPanel, SummaryPanel + SummaryPainter,
+        HistoryPanel, History (historial local cifrado), ResultStore,
+        ConfigDialog, GroupDialogs, ToolActions, JweViewer
+util/   Json, Redactor
+```
+
+## 4c. Captura anotada (v0.4.1)
+En la ventana de evidencia (doble clic en un resultado), **Copiar imagen** y **Guardar PNG** generan por defecto una imagen lista para el informe (casilla **Anotar**; desmárcala para la captura tal cual). También en clic derecho → *Copiar imagen anotada (evidencia)*.
+- Banda superior: resultado, **tipo de prueba**, endpoint, parámetro, payload, validación, esperado vs. obtenido.
+- **Azul**: dónde se colocó el payload (diferencia contra la línea base de la misma corrida). Cabeceras eliminadas se indican con ✂.
+- **Color del resultado**: línea de estado HTTP y la parte de la respuesta que sostiene el veredicto (indicador, error, valor reflejado, cabecera, mensaje de rechazo).
+- Gatekeepers con cifrado: se muestra el texto plano antes de cifrar y la respuesta descifrada.
+- Respuestas largas se recortan alrededor de lo marcado ("⋯ N líneas omitidas"). La imagen se genera en memoria; nada sale de la máquina.

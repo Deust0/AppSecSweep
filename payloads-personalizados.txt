@@ -1,0 +1,4 @@
+# Un payload por línea (se agregan a Inyecciones como 'Personalizado').
+# Las líneas que empiezan con # se ignoran.
+${{1337*13}}
+'||'

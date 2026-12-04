@@ -1,0 +1,1 @@
+package burp.api.montoya.ui.contextmenu; public interface ContextMenuEvent { java.util.List<burp.api.montoya.http.message.HttpRequestResponse> selectedRequestResponses(); java.util.Optional<MessageEditorHttpRequestResponse> messageEditorRequestResponse(); }
