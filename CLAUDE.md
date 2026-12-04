@@ -4,7 +4,7 @@ Extensión de Burp Suite (Java 17, Montoya API) que automatiza las pruebas inici
 de un banco: APIs vía APIM, microservicios directos, gatekeepers con cifrado (JWE o híbrido x-key/x-iv) y aplicaciones web.
 Autor/usuario: AppSec Engineer (pentester de APIs bancarias). Idioma de la UI, mensajes y documentación: **español**.
 
-## Estado actual: v0.4.0
+## Estado actual: v0.4.2
 Compilada y probada SOLO contra stubs de la Montoya API (`dev/stubs`) en un entorno sin Burp. **Lo primero en esta sesión:
 compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corregir cualquier diferencia de firmas**
 (`NoSuchMethodError`, `AbstractMethodError`). APIs de Montoya usadas que conviene verificar primero:
@@ -15,7 +15,7 @@ compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corr
 `Preferences.deleteString`, `PersistedObject.*` (solo para importar historial de la v0.3).
 
 ## Compilar, cargar, probar
-- `./gradlew jar` → `build/libs/appsec-sweep-0.4.0.jar` → Burp: Extensions → Installed → Add → Java.
+- `./gradlew jar` → `build/libs/appsec-sweep-0.4.2.jar` → Burp: Extensions → Installed → Add → Java.
 - Pruebas sin Burp (lógica, cifrado, clasificación, persistencia y vistas): compilar `src` + `dev/stubs` + `dev/tests` con `javac`
   (los stubs tienen *hooks* en `burp.api.montoya.testhooks.Hooks` para los métodos estáticos). `dev/tests` usa llaves de prueba en
   `/tmp/keys` (generarlas con openssl: `gk-*` = gatekeeper, `cli-*` = cliente). `dev/hybrid_server.py` y `dev/jwe_check.py`
@@ -70,5 +70,14 @@ compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corr
 - Código y comentarios en español; clases pequeñas por responsabilidad; nada de secretos ni datos de clientes en el código.
 - Cada cambio: compilar, correr `dev/tests` relevantes y, si toca cifrado, `dev/hybrid_server.py`.
 
-## v0.4.1 — Captura anotada
-`ui/EvidenceImage.render(result, baseline, endpoint, plain)` dibuja la evidencia anotada (payload por diff contra `ResultStore.baselineFor`, estado y evidencia de respuesta, flechas ortogonales que no cruzan el texto). Usada por MessageWindow (casilla "Anotar") y ToolActions ("Copiar imagen anotada").
+## v0.4.1 — Captura anotada (reemplazada en v0.4.2)
+La v0.4.1 generaba una imagen sintética (`EvidenceImage`). Se conserva el release v0.4.1 en GitHub; no borrarlo.
+
+## v0.4.2 — Captura real sobre Burp + "Qué se probó" resumido
+- `ui/BurpCapture`: captura de pantalla real (java.awt.Robot) de la ventana de Burp (`swingUtils().suiteFrame()`) con la
+  ventana de evidencia encima, y recuadros dibujados sobre la captura. **No generar imágenes nuevas** para la evidencia:
+  el usuario necesita evidenciar que se usa Burp. Ubica el texto con `JTextComponent.modelToView2D` dentro del editor; si no
+  lo encuentra, enmarca el panel. Resalta el payload con `HttpRequestEditor.setSearchExpression`.
+- `ui/EvidenceText`: qué señalar (payload por diff contra la línea base, estado y evidencia de la respuesta).
+- `core/Analysis.tested()`: "sobre 1 endpoint", parámetros inyectados por ubicación y top 10 de payloads (`relevance()`).
+- `dev/Shots3.java`: capturas con pantalla virtual (`xvfb-run`) y una ventana "Burp" simulada.

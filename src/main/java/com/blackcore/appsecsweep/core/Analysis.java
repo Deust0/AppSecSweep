@@ -202,23 +202,94 @@ public final class Analysis {
         }
     }
 
-    private static String tested(Group g) {
-        Map<String, List<String>> by = g.payloadsByParam();
-        StringBuilder b = new StringBuilder("Se enviaron ").append(g.items.size()).append(" variante(s) sobre ").append(by.size()).append(" punto(s): ");
-        int i = 0;
-        for (Map.Entry<String, List<String>> e : by.entrySet()) {
-            if (i++ > 0) b.append(" | ");
-            List<String> vals = e.getValue();
-            boolean appendStyle = Profile.M_CHARS.equals(g.module) || Profile.M_HEADERS.equals(g.module);
-            String base = appendStyle ? commonPrefix(vals) : "";
-            b.append(e.getKey()).append(" (").append(vals.size()).append("): ");
-            if (!base.isEmpty() && vals.size() > 2) {
-                List<String> rest = new ArrayList<>();
-                for (String v : vals) rest.add(v.startsWith(base) ? (v.length() == base.length() ? "(sin cambio)" : v.substring(base.length())) : v);
-                b.append("valor base «").append(base).append("» + ").append(String.join("  ", rest));
-            } else b.append(String.join("  ", vals));
+    /** Máximo de payloads que se listan en "Qué se probó" (los más representativos, sean o no explotables). */
+    static final int TOP_PAYLOADS = 10;
+
+    /**
+     * "Qué se probó": endpoint, parámetros donde se inyectó (agrupados por ubicación: body, request parameters, cabeceras…)
+     * y solo los payloads más relevantes, no la lista completa.
+     */
+    static String tested(Group g) {
+        Map<String, LinkedHashSet<String>> byLoc = new LinkedHashMap<>();
+        Set<String> params = new LinkedHashSet<>();
+        for (Result r : g.items) {
+            String p = r.test.param == null || r.test.param.isBlank() ? "-" : r.test.param;
+            if ("-".equals(p)) continue;
+            byLoc.computeIfAbsent(locationLabel(r.test.location), k -> new LinkedHashSet<>()).add(p);
+            params.add(locationLabel(r.test.location) + "|" + p);
         }
-        return b.append('.').toString();
+        StringBuilder b = new StringBuilder("Se enviaron ").append(g.items.size()).append(" variante(s) sobre 1 endpoint (")
+                .append(g.endpoint).append(")");
+        if (params.isEmpty()) b.append(", sin parámetros individuales (prueba sobre el request completo).");
+        else {
+            b.append(", inyectando en ").append(params.size()).append(" parámetro(s) — ");
+            int i = 0;
+            for (Map.Entry<String, LinkedHashSet<String>> e : byLoc.entrySet()) {
+                if (i++ > 0) b.append(" · ");
+                b.append(e.getKey()).append(": ").append(String.join(", ", e.getValue()));
+            }
+            b.append('.');
+        }
+        List<String> top = relevantPayloads(g, TOP_PAYLOADS);
+        int distinct = distinctFragments(g).size();
+        if (!top.isEmpty()) {
+            b.append(" Payloads más relevantes (").append(top.size()).append(distinct > top.size() ? " de " + distinct + " distintos" : "").append("): ");
+            for (int k = 0; k < top.size(); k++) b.append(k == 0 ? "" : "  ").append('`').append(top.get(k).replace("`", "'")).append('`');
+            b.append('.');
+        }
+        return b.toString();
+    }
+
+    /** Ubicación legible del parámetro inyectado. */
+    static String locationLabel(String loc) {
+        if (loc == null) return "Request";
+        return switch (loc) {
+            case "JSON", "BODY", "FORM" -> "Body";
+            case "QUERY" -> "Request parameters (query)";
+            case "HEADER", "CORS" -> "Cabeceras";
+            case "RESPONSE" -> "Respuesta (revisión pasiva)";
+            case "COOKIE" -> "Cookies";
+            case "PATH" -> "Ruta";
+            case "MARCADOR" -> "Puntos marcados (§)";
+            default -> "Request completo";
+        };
+    }
+
+    /** Parte inyectada de cada payload (sin el valor original del parámetro) → veces que se envió. */
+    static Map<String, Integer> distinctFragments(Group g) {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> e : g.payloadsByParam().entrySet()) {
+            List<String> vals = e.getValue();
+            String base = vals.size() > 2 ? commonPrefix(vals) : "";
+            for (String v : vals) {
+                String f = !base.isEmpty() && v.startsWith(base) && v.length() > base.length() ? v.substring(base.length()) : v;
+                if (f.length() > 48) f = f.substring(0, 48) + "…";
+                if (!f.isEmpty()) out.merge(f, 1, Integer::sum);
+            }
+        }
+        return out;
+    }
+
+    /** Los N payloads más representativos: metacaracteres, palabras clave de inyección y casos límite primero. */
+    static List<String> relevantPayloads(Group g, int n) {
+        Map<String, Integer> frags = distinctFragments(g);
+        List<String> order = new ArrayList<>(frags.keySet());
+        List<String> ranked = new ArrayList<>(order);
+        ranked.sort(Comparator.<String>comparingInt(f -> -relevance(f)).thenComparingInt(order::indexOf));
+        return new ArrayList<>(ranked.subList(0, Math.min(n, ranked.size())));
+    }
+
+    private static final String[] KEYWORDS = {"<script", "onerror", "javascript:", "select", "union", " or ", "sleep", "../", "..\\",
+            "${", "{{", "<%", "#{", "%00", "\\x00", "/etc/", "win.ini", "<!entity", "$where", "$ne", "|", ";", "`", "'", "\""};
+
+    static int relevance(String f) {
+        String l = f.toLowerCase(Locale.ROOT);
+        int s = 0;
+        for (String k : KEYWORDS) if (l.contains(k)) s += 6;
+        for (char ch : f.toCharArray()) if (!Character.isLetterOrDigit(ch) && ch != ' ') s += 3;
+        if (f.startsWith("(") || f.startsWith("A x ")) s += 8; // vacío / largo: casos límite
+        if (f.length() > 30) s -= (f.length() - 30) / 6;     // los largos se leen peor en el informe
+        return s;
     }
 
     /** Prefijo común de los payloads (el valor original) ignorando los especiales "(vacío)", "A x 5000". */
