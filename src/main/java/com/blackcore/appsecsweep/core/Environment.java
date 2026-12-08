@@ -69,6 +69,8 @@ public final class Environment {
             Map<String, Object> j = (Map<String, Object>) j0;
             Jwe.Params p = new Jwe.Params();
             if (j.get("alg") != null) p.alg = String.valueOf(j.get("alg"));
+            if (!Jwe.RSA_OAEP_256.equals(p.alg) && !"dir".equals(p.alg))
+                throw new IllegalArgumentException("Ambiente '" + e.name + "': alg " + p.alg + " no soportado; solo RSA-OAEP-256 o dir");
             if (j.get("enc") != null) p.enc = String.valueOf(j.get("enc"));
             if (j.get("kid") != null) p.kid = String.valueOf(j.get("kid"));
             if (j.get("cty") != null) p.cty = String.valueOf(j.get("cty"));
@@ -80,7 +82,7 @@ public final class Environment {
                 throw new IllegalArgumentException("Ambiente '" + e.name + "': " + ex.getMessage(), ex);
             }
             if (j.get("secretoCompartidoBase64") != null)
-                p.sharedSecret = Base64.getDecoder().decode(String.valueOf(j.get("secretoCompartidoBase64")));
+                p.sharedSecret = com.blackcore.appsecsweep.crypto.B64.dec(String.valueOf(j.get("secretoCompartidoBase64")));
             e.jwe = p;
             if (j.get("formato") != null) e.format = JweFormat.valueOf(String.valueOf(j.get("formato")).toUpperCase(Locale.ROOT));
             if (j.get("campo") != null) e.jsonField = String.valueOf(j.get("campo"));
@@ -95,7 +97,10 @@ public final class Environment {
     /** Lee la sección "hibrido" del perfil o de la pestaña Cifrado. */
     public static Hybrid.Config hybridFrom(Map<String, Object> h, String envName) throws Exception {
         Hybrid.Config c = new Hybrid.Config();
-        if (h.get("envolturaLlave") != null) c.keyWrap = String.valueOf(h.get("envolturaLlave"));
+        if (h.get("envolturaLlave") != null && !String.valueOf(h.get("envolturaLlave")).isBlank()
+                && !Jwe.RSA_OAEP_256.equals(String.valueOf(h.get("envolturaLlave"))))
+            throw new IllegalArgumentException("Ambiente '" + envName + "': envolturaLlave " + h.get("envolturaLlave")
+                    + " no soportada; solo RSA-OAEP-256 (RSA/ECB/OAEPWithSHA-256AndMGF1Padding)");
         if (h.get("algoritmo") != null) c.cipher = String.valueOf(h.get("algoritmo"));
         if (h.get("bitsLlave") != null) c.keyBits = Integer.parseInt(String.valueOf(h.get("bitsLlave")));
         if (h.get("bytesIv") != null) c.ivBytes = Integer.parseInt(String.valueOf(h.get("bytesIv")));
@@ -109,6 +114,12 @@ public final class Environment {
         if (h.get("campo") != null) c.field = String.valueOf(h.get("campo"));
         if (h.get("respuesta") != null) c.responseMode = Hybrid.ResponseMode.valueOf(String.valueOf(h.get("respuesta")).toUpperCase(Locale.ROOT));
         if (h.get("campoRespuesta") != null) c.responseField = String.valueOf(h.get("campoRespuesta"));
+        if (h.get("contenido") != null) c.content = Hybrid.ContentFormat.valueOf(String.valueOf(h.get("contenido")).toUpperCase(Locale.ROOT));
+        if (h.get("formatoLlave") != null) c.keyFormat = Hybrid.KeyFormat.valueOf(String.valueOf(h.get("formatoLlave")).toUpperCase(Locale.ROOT));
+        if (h.get("alcanceParametros") != null) c.paramScope = Hybrid.ParamScope.valueOf(String.valueOf(h.get("alcanceParametros")).toUpperCase(Locale.ROOT));
+        if (h.get("camposParametros") instanceof List<?> l) for (Object o : l) if (!String.valueOf(o).isBlank()) c.paramFields.add(String.valueOf(o).trim());
+        else if (h.get("camposParametros") instanceof String cs) for (String f : cs.split(",")) if (!f.isBlank()) c.paramFields.add(f.trim());
+        c.normalize();
         try {
             if (h.get("llavePublicaServidor") != null && !String.valueOf(h.get("llavePublicaServidor")).isBlank())
                 c.serverPublicKey = Pem.publicKey(String.valueOf(h.get("llavePublicaServidor")));

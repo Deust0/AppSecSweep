@@ -1,0 +1,1 @@
+package burp.api.montoya.http.handler; public interface HttpResponseReceived extends burp.api.montoya.http.message.responses.HttpResponse { burp.api.montoya.core.Annotations annotations(); burp.api.montoya.http.message.requests.HttpRequest initiatingRequest(); }

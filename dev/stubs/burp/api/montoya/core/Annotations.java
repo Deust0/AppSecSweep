@@ -1,1 +1,1 @@
-package burp.api.montoya.core; public interface Annotations { String notes(); HighlightColor highlightColor(); static Annotations annotations(String n, HighlightColor c){ return null; } }
+package burp.api.montoya.core; public interface Annotations { String notes(); HighlightColor highlightColor(); default Annotations withNotes(String n) { return this; } static Annotations annotations(String n, HighlightColor c){ return null; } }

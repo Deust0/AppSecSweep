@@ -23,16 +23,46 @@ import java.util.List;
  */
 public class AppSecSweep implements BurpExtension {
 
+    /** Flujos para un request: se descifra primero (si viene cifrado) para trabajar sobre el texto plano. */
+    static List<com.blackcore.appsecsweep.core.flow.Flow> generateFlows(burp.api.montoya.http.message.requests.HttpRequest req,
+                                                                         com.blackcore.appsecsweep.core.LiveCrypto live) {
+        com.blackcore.appsecsweep.core.Environment env = live.envFor(req);
+        burp.api.montoya.http.message.requests.HttpRequest logical = req;
+        if (env != null) {
+            com.blackcore.appsecsweep.core.Transport tr = new com.blackcore.appsecsweep.core.Transport(env);
+            if (tr.paramsMode()) {
+                var l = tr.unwrapParams(req);
+                logical = tr.logicalFrom(l == null ? req : l, null);
+            } else if (tr.looksEncrypted(req)) {
+                var d = live.decryptRequest(req);
+                logical = tr.logicalFrom(req, d.plain() != null ? d.plain() : req.bodyToString());
+            }
+        }
+        return com.blackcore.appsecsweep.core.flow.FlowGenerator.generate(logical, env, 3);
+    }
+
     @Override
     public void initialize(MontoyaApi api) {
         api.extension().setName("AppSec Sweep");
 
-        MainTab tab = new MainTab(api);
+        // La interfaz se construye en el hilo de Swing (EDT): evita estados inconsistentes del árbol al recargar
+        MainTab[] holder = new MainTab[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> holder[0] = new MainTab(api));
+        } catch (Exception e) {
+            throw new IllegalStateException("No se pudo crear la pestaña de AppSec Sweep", e);
+        }
+        MainTab tab = holder[0];
         Engine engine = new Engine(api, tab);
         tab.setOnStop(engine::cancel);
         int[] restored = tab.loadHistory();
         engine.restoreCounters(restored[0], restored[1]);
         api.userInterface().registerSuiteTab("AppSec Sweep", tab);
+        com.blackcore.appsecsweep.crypto.CryptoLog.setSink(api.logging()::logToOutput);
+        // Descifrado automático en los editores de Burp + cabeceras X-ASW-Flujo (flujo previo) y X-ASW-Cifrar (cifrado al vuelo)
+        com.blackcore.appsecsweep.core.LiveCrypto live = com.blackcore.appsecsweep.ui.CryptoEditors.register(api, tab::cryptoProfiles, tab.flows()::runBefore);
+        tab.flows().setEnvironmentResolver(live::envFor);
+        tab.flows().setAnalysisSink((f, r) -> engine.addFlowRun(r, tab.activeGroup()));
 
         api.userInterface().registerContextMenuItemsProvider(new ContextMenuItemsProvider() {
             @Override
@@ -60,6 +90,13 @@ public class AppSecSweep implements BurpExtension {
                     engine.runAll(targets, p);
                 });
                 menu.add(run);
+                JMenuItem gen = new JMenuItem("Generar flujos (los 1–3 más relevantes)");
+                gen.addActionListener(e -> {
+                    List<com.blackcore.appsecsweep.core.flow.Flow> fs = new ArrayList<>();
+                    for (HttpRequestResponse rr : selected) fs.addAll(generateFlows(rr.request(), live));
+                    tab.showFlows(fs);
+                });
+                menu.add(gen);
                 JMenuItem jwe = new JMenuItem("Ver mensaje cifrado en texto plano / recifrar a Repeater");
                 jwe.addActionListener(e -> JweViewer.open(api, parent, selected.get(0), tab.cryptoProfiles()));
                 menu.add(jwe);
@@ -67,7 +104,7 @@ public class AppSecSweep implements BurpExtension {
             }
         });
 
-        api.extension().registerUnloadingHandler(() -> { engine.shutdown(); tab.shutdown(); });
-        api.logging().logToOutput("AppSec Sweep 0.4.2 cargado. Clic derecho sobre un request → AppSec Sweep → Ejecutar validaciones.");
+        api.extension().registerUnloadingHandler(() -> { engine.shutdown(); tab.shutdown(); com.blackcore.appsecsweep.crypto.CryptoLog.setSink(null); });
+        api.logging().logToOutput("AppSec Sweep 0.5.0 cargado. Clic derecho sobre un request → AppSec Sweep → Ejecutar validaciones.");
     }
 }

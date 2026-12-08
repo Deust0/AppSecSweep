@@ -165,6 +165,14 @@ public final class Narratives {
                 "Aplicar límites por usuario, token y origen en APIM, con 429 + Retry-After, sin confiar en cabeceras de IP del cliente.",
                 "La API limitó la tasa y no se pudo evadir con cabeceras de IP.",
                 "Si no hubo limitación o se evadió cambiando la IP declarada, la API es susceptible a abuso automatizado."));
+        T.put(Profile.M_FLOW, new Template("Flujo de verificación",
+                "Se ejecutó un flujo de varios pasos que comparte variables entre requests (línea base, variaciones y confirmación), "
+                        + "generado a partir del request: replay e integridad del cifrado del gatekeeper, IDOR/BOLA, autenticación, reglas de negocio o confirmación de inyección SQL.",
+                "Verificación de comportamiento en varios pasos", "OWASP API1:2023 (BOLA), API2:2023 (autenticación), API6:2023 (flujos de negocio), WSTG-INPV-05, WSTG-CRYP",
+                "Un flujo que confirma la hipótesis muestra una vulnerabilidad explotable en secuencia (p. ej. acceso a datos de otro cliente o reutilización de mensajes cifrados).",
+                "Corregir el control que el paso señala (autorización por recurso, verificación de firma/tag, anti-replay con nonce/timestamp, validación de reglas de negocio o consultas parametrizadas).",
+                "Cada paso respondió como se esperaba de un control efectivo: la hipótesis no se confirmó.",
+                "El paso señalado respondió como lo haría un backend vulnerable; confirmar manualmente con el mismo flujo en la pestaña Flujos."));
         T.put(Profile.M_TECH, new Template("Identificación de tecnología",
                 "Se identificó la tecnología a partir de cabeceras, cookies y páginas de error.", "Divulgación de información", "OWASP WSTG-INFO-02",
                 "Conocer la tecnología orienta ataques específicos.", "Ocultar cabeceras y páginas de error que revelen la tecnología.",

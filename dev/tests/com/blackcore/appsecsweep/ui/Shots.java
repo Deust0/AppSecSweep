@@ -36,6 +36,9 @@ public class Shots {
 
   static JTextArea editorArea() { JTextArea a = new JTextArea(); a.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12)); a.setEditable(false); return a; }
 
+  /** Envío simulado (capturas de la pestaña Flujos). */
+  static java.util.function.Function<HttpRequest, burp.api.montoya.http.message.HttpRequestResponse> sender;
+
   /** Ventana principal simulada de Burp (para capturas con pantalla virtual). */
   static java.awt.Frame suiteFrame;
 
@@ -67,7 +70,9 @@ public class Shots {
       return null; });
     Object pers = proxy(Persistence.class, (p,m,a) -> m.getName().equals("preferences") ? pr : null);
     Object log = proxy(burp.api.montoya.logging.Logging.class, (p,m,a) -> null);
-    return proxy(MontoyaApi.class, (p,m,a) -> switch (m.getName()) { case "userInterface" -> ui; case "persistence" -> pers; case "logging" -> log; default -> null; });
+    Object http = proxy(burp.api.montoya.http.Http.class, (p,m,a) -> m.getName().equals("sendRequest") && sender != null ? sender.apply((HttpRequest) a[0]) : null);
+    Object rep = proxy(burp.api.montoya.repeater.Repeater.class, (p,m,a) -> null);
+    return proxy(MontoyaApi.class, (p,m,a) -> switch (m.getName()) { case "userInterface" -> ui; case "persistence" -> pers; case "logging" -> log; case "http" -> http; case "repeater" -> rep; default -> null; });
   }
 
   /** Servidor simulado (QA) para producir resultados realistas con el clasificador real. */

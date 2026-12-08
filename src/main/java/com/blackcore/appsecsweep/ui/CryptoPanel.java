@@ -36,13 +36,18 @@ final class CryptoPanel extends JPanel {
     private final JComboBox<String> keyBits = new JComboBox<>(new String[]{"256", "192", "128"});
     private final JComboBox<String> ivBytes = new JComboBox<>(new String[]{"12", "16"});
     private final JComboBox<String> tagBits = new JComboBox<>(new String[]{"128", "120", "112", "104", "96"});
-    private final JComboBox<String> keyWrap = new JComboBox<>(new String[]{"RSA-OAEP-256", "RSA-OAEP", "RSA-OAEP-256-MGF1SHA1", "RSA1_5"});
+    private final JComboBox<String> keyWrap = new JComboBox<>(new String[]{"RSA-OAEP-256"});
+    private final JComboBox<String> content = new JComboBox<>(new String[]{"JWE_DIR", "AES_RAW"});
+    private final JComboBox<String> keyFormat = new JComboBox<>(new String[]{"BINARY", "BASE64"});
+    private final JComboBox<String> paramScope = new JComboBox<>(new String[]{"QUERY", "BODY", "BOTH"});
+    private final JTextField paramFields = new JTextField(28);
+    private final JCheckBox verboseLog = new JCheckBox("Registrar el proceso criptográfico en el log de Burp (Output)", true);
     private final JComboBox<String> encoding = new JComboBox<>(new String[]{"BASE64", "BASE64URL", "HEX"});
     private final JTextField keyName = new JTextField("x-key", 12);
     private final JTextField ivName = new JTextField("x-iv", 12);
     private final JComboBox<String> carrier = new JComboBox<>(new String[]{"HEADER", "QUERY"});
     private final JCheckBox encryptIv = new JCheckBox("El IV también va cifrado con RSA");
-    private final JComboBox<String> placement = new JComboBox<>(new String[]{"BODY_RAW", "BODY_JSON_FIELD", "QUERY_PARAM", "FORM_PARAM"});
+    private final JComboBox<String> placement = new JComboBox<>(new String[]{"BODY_RAW", "BODY_JSON_FIELD", "QUERY_PARAM", "FORM_PARAM", "PARAMS_JWE"});
     private final JTextField field = new JTextField("data", 16);
     private final JComboBox<String> respMode = new JComboBox<>(new String[]{"SAME_KEY", "RESPONSE_HEADERS", "NONE"});
     private final JTextField respField = new JTextField(16);
@@ -51,7 +56,7 @@ final class CryptoPanel extends JPanel {
     private final JTextField serverPriv = new JTextField(36);
 
     // JWE
-    private final JComboBox<String> jweAlg = new JComboBox<>(new String[]{"RSA-OAEP-256", "RSA-OAEP", "RSA1_5", "dir"});
+    private final JComboBox<String> jweAlg = new JComboBox<>(new String[]{"RSA-OAEP-256", "dir"});
     private final JComboBox<String> jweEnc = new JComboBox<>(new String[]{"A256GCM", "A192GCM", "A128GCM", "A256CBC-HS512", "A192CBC-HS384", "A128CBC-HS256"});
     private final JTextField jweKid = new JTextField(16);
     private final JComboBox<String> jweFormat = new JComboBox<>(new String[]{"RAW", "JSON"});
@@ -98,12 +103,15 @@ final class CryptoPanel extends JPanel {
         JPanel hy = new JPanel();
         hy.setLayout(new BoxLayout(hy, BoxLayout.Y_AXIS));
         JPanel alg = grid("Algoritmos");
+        row(alg, "Contenido cifrado", content, "JWE_DIR = JWE {\"alg\":\"dir\",\"enc\":\"A256GCM\"} con el mismo IV de x-iv · AES_RAW = AES en Base64");
         row(alg, "Cifrado simétrico", cipher);
         row(alg, "Tamaño de llave AES (bits)", keyBits);
         row(alg, "Tamaño de IV (bytes)", ivBytes, "GCM: 12 · CBC/CTR: 16");
         row(alg, "Tag GCM (bits)", tagBits);
-        row(alg, "Cifrado de la llave (RSA)", keyWrap);
-        row(alg, "Codificación", encoding);
+        row(alg, "Cifrado de la llave (RSA)", keyWrap, "Solo RSA-OAEP-256 (RSA/ECB/OAEPWithSHA-256AndMGF1Padding, MGF1 SHA-256)");
+        row(alg, "Llave AES dentro de x-key", keyFormat, "BINARY = 32 bytes · BASE64 = texto Base64. Al descifrar se detectan ambos");
+        row(alg, "Codificación", encoding, "Para generar x-key/x-iv; al leer se acepta Base64 y Base64URL");
+        row(alg, "", verboseLog);
         hy.add(alg);
         JPanel where = grid("Dónde viajan los valores");
         row(where, "Nombre de la llave", keyName);
@@ -112,6 +120,8 @@ final class CryptoPanel extends JPanel {
         row(where, "", encryptIv);
         row(where, "Texto cifrado en", placement, "BODY_RAW = body completo · BODY_JSON_FIELD = campo JSON · QUERY_PARAM / FORM_PARAM = parámetro");
         row(where, "Campo / parámetro", field, "Ej. data, payload.data, q");
+        row(where, "Parámetros JWE en", paramScope, "Solo PARAMS_JWE (Encrypt Query Param as JWE): QUERY = GET · BODY = POST · BOTH = ambos");
+        row(where, "Parámetros a cifrar", paramFields, "Coma. Vacío = los que vengan como JWE en el request capturado (o todos)");
         row(where, "Respuesta", respMode, "SAME_KEY = misma llave/IV · RESPONSE_HEADERS = x-key/x-iv de la respuesta · NONE = sin cifrar");
         row(where, "Campo de la respuesta", respField, "Vacío = detectar automáticamente");
         hy.add(where);
@@ -137,6 +147,16 @@ final class CryptoPanel extends JPanel {
         schemePanel.add(jw, "j");
         scheme.addActionListener(e -> cards.show(schemePanel, scheme.getSelectedIndex() == 0 ? "h" : "j"));
         cipher.addActionListener(e -> ivBytes.setSelectedItem(String.valueOf(cipher.getSelectedItem()).contains("GCM") ? "12" : "16"));
+        Runnable lockJwe = () -> {
+            boolean jwe = "JWE_DIR".equals(content.getSelectedItem()) || "PARAMS_JWE".equals(placement.getSelectedItem());
+            if (jwe) { cipher.setSelectedItem("AES/GCM/NoPadding"); keyBits.setSelectedItem("256"); ivBytes.setSelectedItem("12"); tagBits.setSelectedItem("128"); }
+            cipher.setEnabled(!jwe); keyBits.setEnabled(!jwe); ivBytes.setEnabled(!jwe); tagBits.setEnabled(!jwe);
+            boolean params = "PARAMS_JWE".equals(placement.getSelectedItem());
+            paramScope.setEnabled(params); paramFields.setEnabled(params);
+        };
+        content.addActionListener(e -> lockJwe.run());
+        placement.addActionListener(e -> lockJwe.run());
+        verboseLog.addActionListener(e -> com.blackcore.appsecsweep.crypto.CryptoLog.setEnabled(verboseLog.isSelected()));
         schemePanel.setAlignmentX(0f);
         hy.setAlignmentX(0f);
         jw.setAlignmentX(0f);
@@ -273,7 +293,11 @@ final class CryptoPanel extends JPanel {
             keyBits.setSelectedItem(str(h.getOrDefault("bitsLlave", "256")));
             ivBytes.setSelectedItem(str(h.getOrDefault("bytesIv", "12")));
             tagBits.setSelectedItem(str(h.getOrDefault("bitsTagGcm", "128")));
-            keyWrap.setSelectedItem(str(h.getOrDefault("envolturaLlave", "RSA-OAEP-256")));
+            keyWrap.setSelectedItem("RSA-OAEP-256");
+            content.setSelectedItem(str(h.getOrDefault("contenido", "AES_RAW")));
+            keyFormat.setSelectedItem(str(h.getOrDefault("formatoLlave", "BINARY")));
+            paramScope.setSelectedItem(str(h.getOrDefault("alcanceParametros", "QUERY")));
+            paramFields.setText(join(h.get("camposParametros")));
             encoding.setSelectedItem(str(h.getOrDefault("codificacion", "BASE64")));
             keyName.setText(str(h.getOrDefault("nombreLlave", "x-key")));
             ivName.setText(str(h.getOrDefault("nombreIv", "x-iv")));
@@ -307,7 +331,11 @@ final class CryptoPanel extends JPanel {
             h.put("bitsLlave", keyBits.getSelectedItem());
             h.put("bytesIv", ivBytes.getSelectedItem());
             h.put("bitsTagGcm", tagBits.getSelectedItem());
-            h.put("envolturaLlave", keyWrap.getSelectedItem());
+            h.put("envolturaLlave", "RSA-OAEP-256");
+            h.put("contenido", content.getSelectedItem());
+            h.put("formatoLlave", keyFormat.getSelectedItem());
+            h.put("alcanceParametros", paramScope.getSelectedItem());
+            h.put("camposParametros", split(paramFields.getText()));
             h.put("codificacion", encoding.getSelectedItem());
             h.put("nombreLlave", keyName.getText().trim());
             h.put("nombreIv", ivName.getText().trim());

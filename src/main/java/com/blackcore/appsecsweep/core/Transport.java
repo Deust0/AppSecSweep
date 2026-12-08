@@ -1,6 +1,7 @@
 package com.blackcore.appsecsweep.core;
 
 import burp.api.montoya.http.message.requests.HttpRequest;
+import com.blackcore.appsecsweep.crypto.CryptoLog;
 import com.blackcore.appsecsweep.crypto.Hybrid;
 import com.blackcore.appsecsweep.crypto.Jwe;
 import com.blackcore.appsecsweep.util.Json;
@@ -18,6 +19,8 @@ import java.util.*;
  * Sin ambiente con cifrado, solo agrega las cabeceras del ambiente.
  * Convención: en el request lógico el texto plano SIEMPRE va en el cuerpo (aunque en el cable viaje en un parámetro),
  * así los módulos de fuzzing (JSON, marcadores…) trabajan igual con cualquier ubicación.
+ * Excepción, modo "parámetros como JWE" (PARAMS_JWE): el request lógico conserva cada parámetro en claro en su lugar
+ * (query, form o JSON) y al enviarlo se cifra cada uno como JWE dir/A256GCM con la llave e IV de la sesión.
  */
 public final class Transport {
 
@@ -30,6 +33,10 @@ public final class Transport {
     private String formWrapper;
     /** Sesión del request capturado (si se pudo recuperar). */
     private Hybrid.Session capturedSession;
+    /** Parámetros que venían cifrados como JWE en el request capturado (modo PARAMS_JWE). */
+    private final List<String> detectedParams = new ArrayList<>();
+    /** Log del último cifrado/descifrado (para mostrarlo en la ventana de descifrado). */
+    private CryptoLog lastLog;
 
     public Transport(Environment env) { this.env = env; }
 
@@ -37,6 +44,17 @@ public final class Transport {
     public boolean hybrid() { return env != null && env.hasHybrid(); }
     public Environment env() { return env; }
     public Hybrid.Session capturedSession() { return capturedSession; }
+    public boolean paramsMode() { return hybrid() && env.hybrid.placement == Hybrid.Placement.PARAMS_JWE; }
+    public List<String> detectedParams() { return Collections.unmodifiableList(detectedParams); }
+    public CryptoLog lastLog() { return lastLog; }
+
+    /** Texto plano del request lógico para mostrar (en modo parámetros: ruta con query + cuerpo). */
+    public String plainView(HttpRequest logical) {
+        if (logical == null) return null;
+        String body = logical.bodyToString();
+        if (!paramsMode()) return body;
+        return logical.method() + " " + logical.path() + (body == null || body.isEmpty() ? "" : "\n\n" + body);
+    }
 
     // ======================================================================
     // Request capturado → texto plano
@@ -45,7 +63,8 @@ public final class Transport {
     /** ¿El request capturado viene cifrado según el esquema del ambiente? */
     public boolean looksEncrypted(HttpRequest captured) {
         if (!active()) return false;
-        if (hybrid()) return carrierValue(captured, env.hybrid.keyName) != null || cipherValue(captured) != null && Hybrid.looksEncoded(cipherValue(captured), env.hybrid.encoding);
+        if (paramsMode()) return carrierValue(captured, env.hybrid.keyName) != null || !jweParams(captured).isEmpty();
+        if (hybrid()) return carrierValue(captured, env.hybrid.keyName) != null || cipherValue(captured) != null && Hybrid.looksCipher(cipherValue(captured), env.hybrid);
         String body = captured.bodyToString();
         return body != null && (Jwe.looksLikeJwe(body) || body.contains("eyJ"));
     }
@@ -54,20 +73,81 @@ public final class Transport {
     public String unwrap(HttpRequest captured) {
         if (!active()) return null;
         if (!hybrid()) return unwrapRequestBody(captured.bodyToString());
+        if (paramsMode()) {
+            HttpRequest l = unwrapParams(captured);
+            return l == null ? null : l.bodyToString();
+        }
         Hybrid.Config c = env.hybrid;
+        CryptoLog log = new CryptoLog("Descifrar request capturado " + captured.method() + " " + pathOnly(captured.path()));
+        lastLog = log;
         try {
             String encKey = carrierValue(captured, c.keyName);
             String encIv = carrierValue(captured, c.ivName);
             String ct = cipherValue(captured);
-            if (encKey == null || encIv == null || ct == null) return null;
+            if (encKey == null || encIv == null || ct == null) {
+                log.warn("Faltan " + c.keyName + ", " + c.ivName + " o el texto cifrado en el request");
+                return null;
+            }
             java.security.PrivateKey pk = c.capturePrivateKey != null ? c.capturePrivateKey : c.clientPrivateKey;
-            Hybrid.Session s = Hybrid.recover(encKey, encIv, c, pk);
-            String plain = Hybrid.open(ct, c, s);
+            Hybrid.Session s = Hybrid.recover(encKey, encIv, c, pk, log);
+            String plain = Hybrid.open(ct, c, s, log);
             capturedSession = s;
             return plain;
         } catch (Exception e) {
+            log.add("No se pudo descifrar: " + e.getMessage());
             return null; // normalmente la llave de x-key es del gatekeeper: se pedirá el texto plano
+        } finally {
+            log.flush();
         }
+    }
+
+    /**
+     * Modo parámetros JWE: request lógico con cada parámetro JWE descifrado en su lugar. null = no se pudo
+     * (sin la llave privada del gatekeeper); en ese caso Engine pide los valores en claro.
+     */
+    public HttpRequest unwrapParams(HttpRequest captured) {
+        Hybrid.Config c = env.hybrid;
+        CryptoLog log = new CryptoLog("Descifrar parámetros JWE " + captured.method() + " " + pathOnly(captured.path()));
+        lastLog = log;
+        Map<String, String> enc = jweParams(captured);
+        detectedParams.clear();
+        detectedParams.addAll(enc.keySet());
+        log.add("Parámetros cifrados detectados: " + (enc.isEmpty() ? "(ninguno)" : String.join(", ", enc.keySet())));
+        try {
+            String encKey = carrierValue(captured, c.keyName), encIv = carrierValue(captured, c.ivName);
+            if (encKey == null || encIv == null || enc.isEmpty()) return null;
+            java.security.PrivateKey pk = c.capturePrivateKey != null ? c.capturePrivateKey : c.clientPrivateKey;
+            Hybrid.Session s = Hybrid.recover(encKey, encIv, c, pk, log);
+            HttpRequest r = captured;
+            for (Map.Entry<String, String> e : enc.entrySet()) {
+                log.add("— " + e.getKey());
+                r = setParam(r, e.getKey(), Jwe.decryptDir(e.getValue(), s.key(), s.iv(), log));
+            }
+            capturedSession = s;
+            return r;
+        } catch (Exception e) {
+            log.add("No se pudo descifrar: " + e.getMessage());
+            return null;
+        } finally {
+            log.flush();
+        }
+    }
+
+    /** Modo parámetros: aplica valores en claro ingresados por el usuario ("a=1&b=2" o JSON {"a":"1"}). */
+    public HttpRequest withPlainParams(HttpRequest captured, String values) {
+        HttpRequest r = captured;
+        Map<String, String> m = new LinkedHashMap<>();
+        String v = values == null ? "" : values.trim();
+        if (Json.looksLikeJson(v)) {
+            try {
+                if (Json.parse(v) instanceof Map<?, ?> map) map.forEach((k, x) -> m.put(String.valueOf(k), x == null ? "" : String.valueOf(x)));
+            } catch (Exception ignored) { }
+        } else for (String kv : v.split("[&\\n]")) {
+            int eq = kv.indexOf('=');
+            if (eq > 0) m.put(kv.substring(0, eq).trim(), kv.substring(eq + 1).trim());
+        }
+        for (Map.Entry<String, String> e : m.entrySet()) { r = setParam(r, e.getKey(), e.getValue()); if (!detectedParams.contains(e.getKey())) detectedParams.add(e.getKey()); }
+        return r;
     }
 
     /** Request lógico: sin x-key/x-iv ni el parámetro cifrado, con el texto plano en el cuerpo. */
@@ -79,6 +159,7 @@ public final class Transport {
             if (c.carrier == Hybrid.Carrier.HEADER) r = r.withRemovedHeader(c.keyName).withRemovedHeader(c.ivName);
             else r = r.withPath(setQueryParam(setQueryParam(r.path(), c.keyName, null), c.ivName, null));
             if (c.placement == Hybrid.Placement.QUERY_PARAM) r = r.withPath(setQueryParam(r.path(), c.field, null));
+            if (c.placement == Hybrid.Placement.PARAMS_JWE) return r; // los parámetros ya vienen en claro en su lugar
         } else if (active() && Json.looksLikeJson(captured.bodyToString())) {
             try { jsonWrapper = Json.parse(captured.bodyToString()); } catch (Exception ignored) { }
         }
@@ -108,14 +189,61 @@ public final class Transport {
     // Texto plano → cable
     // ======================================================================
 
+    /** Registrar el proceso criptográfico de cada request (Repeater, flujos). En escaneos se deja apagado. */
+    private boolean verbose;
+    public Transport verbose(boolean v) { verbose = v; return this; }
+
+    /**
+     * Modo parámetros JWE: cifra cada parámetro elegido como JWE dir/A256GCM con la llave e IV de la sesión
+     * (el mismo IV de x-iv) y pone x-key/x-iv. {@code mutate} altera cada JWE (pruebas); encKey/encIv null = se omite.
+     */
+    public HttpRequest sealParams(HttpRequest logical, Hybrid.Session s, String encKey, String encIv,
+                                  java.util.function.UnaryOperator<String> mutate, CryptoLog log) throws GeneralSecurityException {
+        Hybrid.Config c = env.hybrid;
+        HttpRequest r = withEnvHeaders(logical);
+        List<String> targets = paramTargets(r);
+        if (log != null) log.add("Parámetros a cifrar como JWE: " + (targets.isEmpty() ? "(ninguno encontrado)" : String.join(", ", targets)));
+        int n = 0;
+        for (String name : targets) {
+            String v = getParam(r, name);
+            if (v == null) continue;
+            if (log != null) log.add("— " + name);
+            String jwe = Jwe.encryptDir(v, s.key(), s.iv(), log);
+            r = setParam(r, name, mutate == null ? jwe : mutate.apply(jwe));
+            n++;
+        }
+        if (n > 1 && log != null) log.warn(n + " JWE comparten la misma llave e IV (" + c.ivName + "): en AES-GCM reutilizar el IV debilita el cifrado; confirmar que el backend lo exige");
+        return carry(r, encKey, encIv);
+    }
+
+    /** Pone o quita x-key/x-iv según la ubicación configurada. */
+    private HttpRequest carry(HttpRequest r, String encKey, String encIv) {
+        Hybrid.Config c = env.hybrid;
+        if (c.carrier == Hybrid.Carrier.HEADER) {
+            r = encKey == null ? r.withRemovedHeader(c.keyName) : r.withHeader(c.keyName, encKey);
+            return encIv == null ? r.withRemovedHeader(c.ivName) : r.withHeader(c.ivName, encIv);
+        }
+        return r.withPath(setQueryParam(setQueryParam(r.path(), c.keyName, encKey), c.ivName, encIv));
+    }
+
     /** Cifra el request lógico con una sesión nueva. */
     public Wire seal(HttpRequest logical) throws GeneralSecurityException {
         HttpRequest r = withEnvHeaders(logical);
         if (!active()) return new Wire(r, null);
         String body = r.bodyToString();
+        if (paramsMode()) {
+            Hybrid.Session s = Hybrid.newSession(env.hybrid);
+            CryptoLog log = verbose ? new CryptoLog("Cifrar parámetros " + logical.method() + " " + pathOnly(logical.path())) : null;
+            HttpRequest w = sealParams(logical, s, Hybrid.wrapKey(env.hybrid, s, env.hybrid.serverPublicKey, log),
+                    Hybrid.encodeIv(env.hybrid, s, env.hybrid.serverPublicKey, log), null, log);
+            if (log != null) { lastLog = log; log.flush(); }
+            return new Wire(w, s);
+        }
         if (hybrid()) {
             if (body == null || body.isEmpty()) return new Wire(r, null);
-            Hybrid.Sealed s = Hybrid.seal(body, env.hybrid);
+            CryptoLog log = verbose ? new CryptoLog("Cifrar request " + logical.method() + " " + pathOnly(logical.path())) : null;
+            Hybrid.Sealed s = Hybrid.seal(body.getBytes(StandardCharsets.UTF_8), env.hybrid, Hybrid.newSession(env.hybrid), env.hybrid.serverPublicKey, log);
+            if (log != null) { lastLog = log; log.flush(); }
             return new Wire(place(logical, s.encKey(), s.encIv(), s.ciphertext()), s.session());
         }
         if (!env.encryptRequest || body == null || body.isEmpty()) return new Wire(r, null);
@@ -131,13 +259,7 @@ public final class Transport {
      */
     public HttpRequest place(HttpRequest logical, String encKey, String encIv, String ct) {
         Hybrid.Config c = env.hybrid;
-        HttpRequest r = withEnvHeaders(logical);
-        if (c.carrier == Hybrid.Carrier.HEADER) {
-            r = encKey == null ? r.withRemovedHeader(c.keyName) : r.withHeader(c.keyName, encKey);
-            r = encIv == null ? r.withRemovedHeader(c.ivName) : r.withHeader(c.ivName, encIv);
-        } else {
-            r = r.withPath(setQueryParam(setQueryParam(r.path(), c.keyName, encKey), c.ivName, encIv));
-        }
+        HttpRequest r = carry(withEnvHeaders(logical), encKey, encIv);
         switch (c.placement) {
             case BODY_RAW -> r = r.withBody(ct == null ? "" : ct);
             case BODY_JSON_FIELD -> r = r.withBody(ct == null ? "{}" : wrapJson(ct, c.field));
@@ -147,6 +269,7 @@ public final class Transport {
                 String v = ct == null ? null : URLEncoder.encode(ct, StandardCharsets.UTF_8);
                 r = r.withHeader("Content-Type", "application/x-www-form-urlencoded").withBody(setFormParam(form, c.field, v));
             }
+            case PARAMS_JWE -> { } // los parámetros se cifran en sealParams()
         }
         return r;
     }
@@ -180,22 +303,68 @@ public final class Transport {
     public String plainResponse(String body, Map<String, String> headersLower, Hybrid.Session session) {
         if (!active() || body == null || body.isBlank()) return null;
         if (!hybrid()) return plainResponse(body);
+        return plainResponse(body, headersLower, session, verbose ? new CryptoLog("Descifrar response") : null);
+    }
+
+    /**
+     * Híbrido: SAME_KEY = la misma llave e IV del request (mismos x-key/x-iv); RESPONSE_HEADERS = x-key/x-iv de la
+     * respuesta con la llave privada del cliente. Con contenido JWE se descifran todos los JWE del cuerpo.
+     */
+    public String plainResponse(String body, Map<String, String> headersLower, Hybrid.Session session, CryptoLog log) {
+        if (!active() || body == null || body.isBlank()) return null;
+        if (!hybrid()) return plainResponse(body);
         Hybrid.Config c = env.hybrid;
         if (c.responseMode == Hybrid.ResponseMode.NONE) return null;
-        String ct = responseCipher(body, c);
-        if (ct == null) return null;
         try {
             Hybrid.Session s = session;
             if (c.responseMode == Hybrid.ResponseMode.RESPONSE_HEADERS && headersLower != null) {
                 String k = headersLower.get(c.keyName.toLowerCase(Locale.ROOT));
                 String iv = headersLower.get(c.ivName.toLowerCase(Locale.ROOT));
-                if (k != null && iv != null) s = Hybrid.recover(k, iv, c, c.clientPrivateKey);
-            }
+                if (k != null && iv != null) s = Hybrid.recover(k, iv, c, c.clientPrivateKey, log);
+            } else if (log != null && s != null) log.add("Respuesta con la misma llave/IV del request (SAME_KEY) · llave " + CryptoLog.fingerprint(s.key()));
             if (s == null) return null;
-            return Hybrid.open(ct, c, s);
+            if (c.content == Hybrid.ContentFormat.JWE_DIR) return openAllJwe(body, s, log);
+            String ct = responseCipher(body, c);
+            if (ct == null) return null;
+            return Hybrid.open(ct, c, s, log);
         } catch (Exception e) {
+            if (log != null) log.add("No se pudo descifrar: " + e.getMessage());
             return "[No se pudo descifrar la respuesta: " + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()) + "]";
+        } finally {
+            if (log != null) { lastLog = log; log.flush(); }
         }
+    }
+
+    /** Descifra el cuerpo JWE, o cada JWE dentro de un JSON (se reemplaza por su texto plano). */
+    private String openAllJwe(String body, Hybrid.Session s, CryptoLog log) throws GeneralSecurityException {
+        String t = body.trim();
+        String bare = t.startsWith("\"") && t.endsWith("\"") ? t.substring(1, t.length() - 1) : t;
+        if (Jwe.looksLikeJwe(bare)) return Jwe.decryptDir(bare, s.key(), s.iv(), log);
+        if (!Json.looksLikeJson(t)) return null;
+        Object root = Json.parse(t);
+        int[] n = {0};
+        Object out = replaceJwe(root, s, log, n, "");
+        return n[0] == 0 ? null : Json.write(out);
+    }
+
+    private Object replaceJwe(Object o, Hybrid.Session s, CryptoLog log, int[] n, String path) throws GeneralSecurityException {
+        if (o instanceof String str && Jwe.looksLikeJwe(str)) {
+            if (log != null) log.add("— campo " + (path.isEmpty() ? "(raíz)" : path));
+            String pt = Jwe.decryptDir(str, s.key(), s.iv(), log);
+            n[0]++;
+            try { return Json.looksLikeJson(pt) ? Json.parse(pt) : pt; } catch (Exception e) { return pt; }
+        }
+        if (o instanceof Map<?, ?> m) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : m.entrySet()) copy.put(String.valueOf(e.getKey()), replaceJwe(e.getValue(), s, log, n, path.isEmpty() ? String.valueOf(e.getKey()) : path + "." + e.getKey()));
+            return copy;
+        }
+        if (o instanceof List<?> l) {
+            List<Object> copy = new ArrayList<>();
+            for (int i = 0; i < l.size(); i++) copy.add(replaceJwe(l.get(i), s, log, n, path + "[" + i + "]"));
+            return copy;
+        }
+        return o;
     }
 
     /** JWE (compatibilidad). */
@@ -216,7 +385,7 @@ public final class Transport {
     private static String responseCipher(String body, Hybrid.Config c) {
         String t = body.trim();
         if (t.startsWith("\"") && t.endsWith("\"")) t = t.substring(1, t.length() - 1);
-        if (Hybrid.looksEncoded(t, c.encoding)) return t;
+        if (Hybrid.looksCipher(t, c)) return t;
         if (!Json.looksLikeJson(t)) return null;
         try {
             Object root = Json.parse(t);
@@ -246,6 +415,9 @@ public final class Transport {
         return queryParam(r.path(), name);
     }
 
+    /** Texto cifrado del request (híbrido) según la ubicación configurada. */
+    public String cipherOf(HttpRequest r) { return hybrid() ? cipherValue(r) : null; }
+
     /** Valor cifrado del request capturado según la ubicación configurada (guarda el envoltorio). */
     private String cipherValue(HttpRequest r) {
         Hybrid.Config c = env.hybrid;
@@ -266,8 +438,87 @@ public final class Transport {
                 formWrapper = body == null ? "" : body;
                 return formParam(formWrapper, c.field);
             }
+            case PARAMS_JWE -> { return null; }
         }
         return null;
+    }
+
+    // ---------- Modo parámetros JWE ----------
+
+    /** Parámetros a cifrar: los configurados, los detectados en el request capturado o todos los del alcance. */
+    List<String> paramTargets(HttpRequest r) {
+        Hybrid.Config c = env.hybrid;
+        if (!c.paramFields.isEmpty()) return c.paramFields;
+        if (!detectedParams.isEmpty()) return detectedParams;
+        return new ArrayList<>(scopeParams(r).keySet());
+    }
+
+    /** Parámetros del alcance (query, body o ambos) → valor, sin x-key/x-iv. */
+    Map<String, String> scopeParams(HttpRequest r) {
+        Hybrid.Config c = env.hybrid;
+        Map<String, String> m = new LinkedHashMap<>();
+        if (c.paramScope != Hybrid.ParamScope.BODY) {
+            int q = r.path().indexOf('?');
+            if (q >= 0) for (String kv : r.path().substring(q + 1).split("&")) {
+                if (kv.isEmpty()) continue;
+                int eq = kv.indexOf('=');
+                String k = decode(eq < 0 ? kv : kv.substring(0, eq));
+                if (!k.equalsIgnoreCase(c.keyName) && !k.equalsIgnoreCase(c.ivName)) m.putIfAbsent(k, eq < 0 ? "" : decode(kv.substring(eq + 1)));
+            }
+        }
+        if (c.paramScope != Hybrid.ParamScope.QUERY) {
+            String body = r.bodyToString();
+            if (body != null && !body.isBlank()) {
+                if (Json.looksLikeJson(body)) {
+                    try { jsonLeaves(Json.parse(body), "", m); } catch (Exception ignored) { }
+                } else for (String kv : body.split("&")) {
+                    if (kv.isEmpty()) continue;
+                    int eq = kv.indexOf('=');
+                    m.putIfAbsent(decode(eq < 0 ? kv : kv.substring(0, eq)), eq < 0 ? "" : decode(kv.substring(eq + 1)));
+                }
+            }
+        }
+        return m;
+    }
+
+    private static void jsonLeaves(Object o, String path, Map<String, String> out) {
+        if (o instanceof Map<?, ?> m) { for (Map.Entry<?, ?> e : m.entrySet()) jsonLeaves(e.getValue(), path.isEmpty() ? String.valueOf(e.getKey()) : path + "." + e.getKey(), out); return; }
+        if (o instanceof List<?>) return;
+        if (!path.isEmpty() && o != null) out.putIfAbsent(path, String.valueOf(o));
+    }
+
+    /** Parámetros del alcance cuyo valor es un JWE. */
+    public Map<String, String> jweParams(HttpRequest r) {
+        Map<String, String> out = new LinkedHashMap<>();
+        scopeParams(r).forEach((k, v) -> { if (Jwe.looksLikeJwe(v)) out.put(k, v); });
+        return out;
+    }
+
+    /** Valor de un parámetro (query, form o campo JSON con a.b) según el alcance. */
+    String getParam(HttpRequest r, String name) {
+        return scopeParams(r).get(name);
+    }
+
+    /** Cambia el valor de un parámetro donde esté (query, form o JSON). */
+    public HttpRequest setParam(HttpRequest r, String name, String value) {
+        Hybrid.Config c = env.hybrid;
+        if (c.paramScope != Hybrid.ParamScope.BODY && queryParam(r.path(), name) != null) return r.withPath(setQueryParam(r.path(), name, value));
+        String body = r.bodyToString();
+        if (c.paramScope != Hybrid.ParamScope.QUERY && body != null && !body.isBlank()) {
+            if (Json.looksLikeJson(body)) {
+                try {
+                    Object root = Json.parse(body);
+                    if (fieldValue(root, name) != null) return r.withBody(Json.write(Json.with(root, path(name), value)));
+                } catch (Exception ignored) { }
+            } else if (formParam(body, name) != null)
+                return r.withBody(setFormParam(body, name, URLEncoder.encode(value, StandardCharsets.UTF_8)));
+        }
+        return r;
+    }
+
+    private static String pathOnly(String p) {
+        int q = p.indexOf('?');
+        return q < 0 ? p : p.substring(0, q);
     }
 
     static String queryParam(String path, String name) {

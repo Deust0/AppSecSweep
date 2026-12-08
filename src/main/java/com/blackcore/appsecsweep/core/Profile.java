@@ -41,6 +41,7 @@ public final class Profile {
     public static final String M_DISCOVERY = "DISCOVERY";
     public static final String M_TECH = "TECH";
     public static final String M_BASELINE = "BASELINE";
+    public static final String M_FLOW = "FLOW";
 
     /** Módulo -> {nombre corto para tablas, descripción}. */
     public static final LinkedHashMap<String, String[]> MODULES = new LinkedHashMap<>();
@@ -62,6 +63,7 @@ public final class Profile {
         MODULES.put(M_WEB, new String[]{"Seguridad web", "Cabeceras de seguridad, flags de cookies, CORS, divulgación de versión"});
         MODULES.put(M_JWE, new String[]{"Gatekeeper", "Gatekeeper JWE o híbrido (x-key/x-iv): sin cifrar, llave/IV ausentes o alterados, cifrado manipulado, llave o padding incorrectos, replay"});
         MODULES.put(M_SMUGGLING, new String[]{"Smuggling", "HTTP Request Smuggling por tiempos (CL.TE / TE.CL con variantes de Transfer-Encoding). No disruptivo: secuencial y sin prefijos envenenados"});
+        MODULES.put(M_FLOW, new String[]{"Flujos", "1 a 3 flujos por endpoint según el request (replay/integridad del cifrado, IDOR, autenticación, reglas de negocio, confirmación de inyección SQL); secuenciales y no disruptivos"});
         MODULES.put(M_RATELIMIT, new String[]{"Rate limit", "Ráfaga acotada y controlada para verificar throttling (429/Retry-After/cabeceras RateLimit) y evasión por cabeceras de IP"});
         MODULES.put(M_DISCOVERY, new String[]{"Directorios", "Directorios y archivos según la tecnología detectada (Spring, Tomcat, PHP, Laravel, Nginx...)"});
     }
@@ -75,7 +77,9 @@ public final class Profile {
 
     public Mode mode = Mode.AUTO;
     public final Set<String> modules = new LinkedHashSet<>(List.of(M_CHARS, M_HEADERS, M_COOKIES, M_JSON_TYPES,
-            M_MASS, M_HPP, M_STRUCT, M_METHOD, M_ENCODED_ID, M_WEB, M_JWE, M_INJECTION, M_TRAVERSAL, M_BOUNDARY));
+            M_MASS, M_HPP, M_STRUCT, M_METHOD, M_ENCODED_ID, M_WEB, M_JWE, M_INJECTION, M_TRAVERSAL, M_BOUNDARY, M_FLOW));
+    /** Flujos automáticos por endpoint (1-3). */
+    public int maxFlows = 3;
     public int threads = 3;
     public int delayMs = 150;
     public int maxTests = 6000;

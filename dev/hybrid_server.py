@@ -10,13 +10,22 @@ def dec(s, enc):
     if enc == "BASE64URL": return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
     return base64.b64decode(s)
 def unwrap(b, wrap):
-    if wrap == "RSA1_5": return priv.decrypt(b, padding.PKCS1v15())
-    h = hashes.SHA256() if wrap == "RSA-OAEP-256" else hashes.SHA1()
-    return priv.decrypt(b, padding.OAEP(mgf=padding.MGF1(h), algorithm=h, label=None))
+    assert wrap == "RSA-OAEP-256", wrap  # único algoritmo soportado
+    return priv.decrypt(b, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+def aes_key(raw):
+    # 32 bytes binarios o su texto Base64
+    return raw if len(raw) == 32 else base64.b64decode(raw + b"=" * (-len(raw) % 4))
 ok = 0; cases = json.load(open("/tmp/keys/hybrid-cases.json"))
 for c in cases:
-    key = unwrap(dec(c["k"], c["enc"]), c["wrap"])
+    key = aes_key(unwrap(dec(c["k"], c["enc"]), c["wrap"]))
     iv = unwrap(dec(c["iv"], c["enc"]), c["wrap"]) if c["encIv"] else dec(c["iv"], c["enc"])
+    if c.get("content") == "JWE_DIR":
+        h, ek, jiv, jct, jtag = c["ct"].split(".")
+        u = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+        assert json.loads(u(h)) == {"alg": "dir", "enc": "A256GCM"} and ek == "" and u(jiv) == iv and len(u(jtag)) == 16
+        pt = AESGCM(key).decrypt(iv, u(jct) + u(jtag), h.encode())
+        if json.loads(pt.decode())["cuenta"] == "2200123456": ok += 1
+        continue
     ct = dec(c["ct"], c["enc"])
     if "GCM" in c["cipher"]: pt = AESGCM(key).decrypt(iv, ct, None)
     elif "CBC" in c["cipher"]:
