@@ -37,6 +37,11 @@ public final class Transport {
     private final List<String> detectedParams = new ArrayList<>();
     /** Log del último cifrado/descifrado (para mostrarlo en la ventana de descifrado). */
     private CryptoLog lastLog;
+    /** Modo de sesión forzado para esta corrida (null = el del perfil). */
+    private Hybrid.SessionMode sessionOverride;
+    /** Sesión fija (modo CAPTURED): llave/IV y los x-key/x-iv exactos del request capturado. */
+    private Hybrid.Session fixedSession;
+    private String fixedEncKey, fixedEncIv;
 
     public Transport(Environment env) { this.env = env; }
 
@@ -44,6 +49,83 @@ public final class Transport {
     public boolean hybrid() { return env != null && env.hasHybrid(); }
     public Environment env() { return env; }
     public Hybrid.Session capturedSession() { return capturedSession; }
+    public Transport sessionMode(Hybrid.SessionMode m) { sessionOverride = m; return this; }
+
+    /** Modo efectivo: el forzado en la corrida o el del perfil. */
+    public Hybrid.SessionMode sessionMode() {
+        if (!hybrid()) return Hybrid.SessionMode.RANDOM;
+        return sessionOverride != null ? sessionOverride : env.hybrid.sessionMode;
+    }
+
+    public boolean capturedKeys() { return sessionMode() == Hybrid.SessionMode.CAPTURED; }
+
+    /** ¿Ya se fijaron la llave/IV y los x-key/x-iv del request capturado? */
+    public boolean hasFixedSession() { return fixedSession != null; }
+
+    public Hybrid.Session fixedSession() { return fixedSession; }
+
+    /** Fija la sesión: se reenviarán exactamente esos x-key/x-iv y se cifrará con esa llave/IV. */
+    public void fix(Hybrid.Session s, String encKey, String encIv) {
+        fixedSession = s;
+        fixedEncKey = encKey == null ? null : encKey.trim();
+        fixedEncIv = encIv == null ? null : encIv.trim();
+    }
+
+    /** Copia con el mismo ambiente, modo y sesión fija (para flujos y otras etapas de la corrida). */
+    public Transport sameSession() {
+        Transport t = new Transport(env);
+        t.sessionOverride = sessionOverride;
+        t.fixedSession = fixedSession; t.fixedEncKey = fixedEncKey; t.fixedEncIv = fixedEncIv;
+        t.jsonWrapper = jsonWrapper; t.formWrapper = formWrapper;
+        t.detectedParams.addAll(detectedParams);
+        t.verbose = verbose;
+        return t;
+    }
+
+    /** x-key / x-iv del request (según la ubicación configurada). */
+    public String keyOf(HttpRequest r) { return hybrid() ? carrierValue(r, env.hybrid.keyName) : null; }
+    public String ivOf(HttpRequest r) { return hybrid() ? carrierValue(r, env.hybrid.ivName) : null; }
+
+    /**
+     * Modo CAPTURED sin la llave privada del gatekeeper: se usa la llave AES que entrega el usuario (Base64/Base64URL,
+     * binaria o como texto Base64 de 32 bytes) con los x-key/x-iv del request capturado. El IV sale de x-iv (en claro).
+     */
+    public void adoptCaptured(HttpRequest captured, String aesKey) throws GeneralSecurityException {
+        Hybrid.Config c = env.hybrid;
+        String k = keyOf(captured), iv = ivOf(captured);
+        if (k == null || iv == null) throw new GeneralSecurityException("El request capturado no trae " + c.keyName + " y " + c.ivName);
+        if (c.encryptIv) throw new GeneralSecurityException(c.ivName + " va cifrado con RSA: se necesita la llave privada del gatekeeper");
+        byte[] raw;
+        try { raw = com.blackcore.appsecsweep.crypto.B64.dec(aesKey); } catch (IllegalArgumentException e) { throw new GeneralSecurityException("La llave AES no es Base64 válido"); }
+        byte[] key = Hybrid.aesKeyFrom(raw, c.keyBits / 8, null);
+        byte[] ivb;
+        try { ivb = Hybrid.decode(iv, c.encoding); } catch (IllegalArgumentException e) { throw new GeneralSecurityException(c.ivName + " no es Base64 válido"); }
+        fix(new Hybrid.Session(key, ivb), k, iv);
+    }
+
+    /**
+     * Sesión y x-key/x-iv para un request nuevo: los fijos (modo CAPTURED) o nuevos (modo RANDOM).
+     * Devuelve {encKey, encIv} y la sesión en {@code out[0]}.
+     */
+    private String[] keysFor(Hybrid.Session[] out, CryptoLog log) throws GeneralSecurityException {
+        Hybrid.Config c = env.hybrid;
+        if (fixedSession != null) {
+            out[0] = fixedSession;
+            if (log != null) log.add(c.keyName + "/" + c.ivName + ": los del request capturado (línea base) · llave " + CryptoLog.fingerprint(fixedSession.key()));
+            return new String[]{fixedEncKey, fixedEncIv};
+        }
+        Hybrid.Session s = Hybrid.newSession(c);
+        out[0] = s;
+        return new String[]{Hybrid.wrapKey(c, s, c.serverPublicKey, log), Hybrid.encodeIv(c, s, c.serverPublicKey, log)};
+    }
+
+    /** Cifra un cuerpo con la sesión de la corrida (fija o nueva): base de las pruebas del gatekeeper. */
+    public Hybrid.Sealed sealBody(byte[] plaintext, CryptoLog log) throws GeneralSecurityException {
+        Hybrid.Session[] s = new Hybrid.Session[1];
+        String[] kv = keysFor(s, log);
+        return new Hybrid.Sealed(kv[0], kv[1], Hybrid.encryptContent(plaintext, env.hybrid, s[0], log), s[0]);
+    }
+
     public boolean paramsMode() { return hybrid() && env.hybrid.placement == Hybrid.Placement.PARAMS_JWE; }
     public List<String> detectedParams() { return Collections.unmodifiableList(detectedParams); }
     public CryptoLog lastLog() { return lastLog; }
@@ -92,6 +174,7 @@ public final class Transport {
             Hybrid.Session s = Hybrid.recover(encKey, encIv, c, pk, log);
             String plain = Hybrid.open(ct, c, s, log);
             capturedSession = s;
+            if (capturedKeys()) fix(s, encKey, encIv);
             return plain;
         } catch (Exception e) {
             log.add("No se pudo descifrar: " + e.getMessage());
@@ -124,6 +207,7 @@ public final class Transport {
                 r = setParam(r, e.getKey(), Jwe.decryptDir(e.getValue(), s.key(), s.iv(), log));
             }
             capturedSession = s;
+            if (capturedKeys()) fix(s, encKey, encIv);
             return r;
         } catch (Exception e) {
             log.add("No se pudo descifrar: " + e.getMessage());
@@ -232,17 +316,17 @@ public final class Transport {
         if (!active()) return new Wire(r, null);
         String body = r.bodyToString();
         if (paramsMode()) {
-            Hybrid.Session s = Hybrid.newSession(env.hybrid);
             CryptoLog log = verbose ? new CryptoLog("Cifrar parámetros " + logical.method() + " " + pathOnly(logical.path())) : null;
-            HttpRequest w = sealParams(logical, s, Hybrid.wrapKey(env.hybrid, s, env.hybrid.serverPublicKey, log),
-                    Hybrid.encodeIv(env.hybrid, s, env.hybrid.serverPublicKey, log), null, log);
+            Hybrid.Session[] s = new Hybrid.Session[1];
+            String[] kv = keysFor(s, log);
+            HttpRequest w = sealParams(logical, s[0], kv[0], kv[1], null, log);
             if (log != null) { lastLog = log; log.flush(); }
-            return new Wire(w, s);
+            return new Wire(w, s[0]);
         }
         if (hybrid()) {
             if (body == null || body.isEmpty()) return new Wire(r, null);
             CryptoLog log = verbose ? new CryptoLog("Cifrar request " + logical.method() + " " + pathOnly(logical.path())) : null;
-            Hybrid.Sealed s = Hybrid.seal(body.getBytes(StandardCharsets.UTF_8), env.hybrid, Hybrid.newSession(env.hybrid), env.hybrid.serverPublicKey, log);
+            Hybrid.Sealed s = sealBody(body.getBytes(StandardCharsets.UTF_8), log);
             if (log != null) { lastLog = log; log.flush(); }
             return new Wire(place(logical, s.encKey(), s.encIv(), s.ciphertext()), s.session());
         }

@@ -19,6 +19,7 @@ public final class ConfigDialog {
     static final String K_MODE = "appsecsweep.mode";
     public static final String K_PROFILE = "appsecsweep.profile";
     static final String K_MODULES = "appsecsweep.modules2";
+    static final String K_KEYS = "appsecsweep.sessionKeys";
     static final String K_THREADS = "appsecsweep.threads";
     static final String K_DELAY = "appsecsweep.delay";
     /** La sesión B (tokens) NO se guarda en preferencias: vive solo en memoria mientras Burp está abierto. */
@@ -86,6 +87,15 @@ public final class ConfigDialog {
         target.add(mode);
         target.add(new JLabel("Ambiente / gatekeeper JWE:"));
         target.add(env);
+        String[] keyOpts = {"Según el perfil de cifrado", "Aleatorios por request (variables)", "Los del request capturado (línea base)"};
+        JComboBox<String> keys = new JComboBox<>(keyOpts);
+        String savedKeys = prefs.getString(K_KEYS);
+        if (savedKeys != null) try { keys.setSelectedIndex(Integer.parseInt(savedKeys)); } catch (Exception ignored) { }
+        keys.setToolTipText("<html>Híbrido: con qué x-key/x-iv se cifra el body (\"data\") de cada prueba.<br>"
+                + "Capturado = se reenvían los x-key/x-iv del request y data se cifra con su llave AES<br>"
+                + "(se obtiene con la privada del gatekeeper de QA o se pide al iniciar la corrida).</html>");
+        target.add(new JLabel("x-key / x-iv:"));
+        target.add(keys);
         JCheckBox scope = new JCheckBox("Solo requests dentro del scope de Burp", !"false".equals(prefs.getString(K_SCOPE)));
         target.add(scope);
         panel.add(target, g);
@@ -222,6 +232,12 @@ public final class ConfigDialog {
             for (Environment pe : p.environments) if (pe.name.equals(e.name)) p.forcedEnvironment = pe;
         }
         p.onlyInScope = scope.isSelected();
+        p.sessionOverride = switch (keys.getSelectedIndex()) {
+            case 1 -> com.blackcore.appsecsweep.crypto.Hybrid.SessionMode.RANDOM;
+            case 2 -> com.blackcore.appsecsweep.crypto.Hybrid.SessionMode.CAPTURED;
+            default -> null;
+        };
+        prefs.setString(K_KEYS, String.valueOf(keys.getSelectedIndex()));
         p.modules.clear();
         StringBuilder ms = new StringBuilder();
         boxes.forEach((k, cb) -> { if (cb.isSelected()) { p.modules.add(k); ms.append(k).append(';'); } });

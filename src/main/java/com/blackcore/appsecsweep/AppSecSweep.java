@@ -105,6 +105,6 @@ public class AppSecSweep implements BurpExtension {
         });
 
         api.extension().registerUnloadingHandler(() -> { engine.shutdown(); tab.shutdown(); com.blackcore.appsecsweep.crypto.CryptoLog.setSink(null); });
-        api.logging().logToOutput("AppSec Sweep 0.5.0 cargado. Clic derecho sobre un request → AppSec Sweep → Ejecutar validaciones.");
+        api.logging().logToOutput("AppSec Sweep 0.5.1 cargado. Clic derecho sobre un request → AppSec Sweep → Ejecutar validaciones.");
     }
 }

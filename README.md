@@ -17,7 +17,7 @@ Cada prueba sale como evidencia: también lo que **sí** está controlado.
 
 ## 1. Compilar y cargar
 ```bash
-./gradlew jar                       # resultado: build/libs/appsec-sweep-0.5.0.jar
+./gradlew jar                       # resultado: build/libs/appsec-sweep-0.5.1.jar
 ```
 Burp → Extensions → Installed → Add → Java → selecciona el jar. Si ya tenías una versión anterior, quítala primero.
 
@@ -205,6 +205,16 @@ Pestaña **Cifrado** → esquema híbrido → **Contenido cifrado = JWE_DIR**:
 6. Al descifrar se valida: header `alg=dir` y `enc=A256GCM`, IV de 12 bytes, tag de 128 bits y que **el IV del JWE coincida
    con `x-iv`** (si no coincide se advierte en el log).
 7. **Respuesta SAME_KEY**: se descifra con la misma llave e IV del request (mismos `x-key`/`x-iv`).
+8. **x-key / x-iv de cada request** (v0.5.1):
+   - **ALEATORIA**: llave AES e IV nuevos en cada prueba (x-key/x-iv variables).
+   - **CAPTURADA**: se reenvían en todas las pruebas los **mismos `x-key`/`x-iv` del request capturado (línea base)** y
+     el body (`"data"` o los parámetros) se cifra con la llave AES que va dentro de ese `x-key` y con ese IV.
+     La llave se obtiene descifrando `x-key` con la **privada del gatekeeper (QA)**; si no está cargada, al iniciar la corrida
+     se pide la **llave AES** de ese request (Base64/Base64URL; no se guarda). Si se cancela, se usan aleatorios.
+   - Se define en el perfil (pestaña Cifrado → "x-key / x-iv de cada request", o `"sesion": "CAPTURADA"` en el JSON) y se
+     puede forzar en cada corrida desde el diálogo de validaciones (**x-key / x-iv**: según el perfil, aleatorios o los del
+     request capturado). También aplica a los flujos de la corrida, a las pruebas del gatekeeper (su base usa los capturados)
+     y a Repeater (al editar el texto plano en la pestaña 🔓 se conservan los `x-key`/`x-iv` del request).
 
 **Log del proceso criptográfico** (Extensions → AppSec Sweep → Output y pestaña 🔓): `protected header:`, `iv:`,
 `ciphertext:`, `tag:`, envoltura RSA, formato de la llave y cada validación. La llave AES nunca se escribe: solo su
@@ -218,13 +228,13 @@ claro y se cifran al enviar; las respuestas con campos JWE se descifran campo po
 
 **Generador por línea de comandos** (sin Burp):
 ```bash
-java -cp appsec-sweep-0.5.0.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -aes-payload payload.json
+java -cp appsec-sweep-0.5.1.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -aes-payload payload.json
 ```
 ```bash
-java -cp appsec-sweep-0.5.0.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -iv IV -aes-payload payload.json -rsa-pub gatekeeper.pem
+java -cp appsec-sweep-0.5.1.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -iv IV -aes-payload payload.json -rsa-pub gatekeeper.pem
 ```
 ```bash
-java -cp appsec-sweep-0.5.0.jar com.blackcore.appsecsweep.cli.JweTool -x-key X_KEY -x-iv X_IV -rsa-priv privada.pem -decrypt JWE
+java -cp appsec-sweep-0.5.1.jar com.blackcore.appsecsweep.cli.JweTool -x-key X_KEY -x-iv X_IV -rsa-priv privada.pem -decrypt JWE
 ```
 `KEY`/`IV` en Base64 o Base64URL. Sin `-iv` se genera uno; el IV pasado es el que queda dentro del JWE y en `x-iv`.
 `-key-format base64` cifra con RSA el texto Base64 de la llave en vez de los 32 bytes.

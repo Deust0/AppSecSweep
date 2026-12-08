@@ -119,6 +119,10 @@ public final class Environment {
         if (h.get("alcanceParametros") != null) c.paramScope = Hybrid.ParamScope.valueOf(String.valueOf(h.get("alcanceParametros")).toUpperCase(Locale.ROOT));
         if (h.get("camposParametros") instanceof List<?> l) for (Object o : l) if (!String.valueOf(o).isBlank()) c.paramFields.add(String.valueOf(o).trim());
         else if (h.get("camposParametros") instanceof String cs) for (String f : cs.split(",")) if (!f.isBlank()) c.paramFields.add(f.trim());
+        if (h.get("sesion") != null) {
+            String v = String.valueOf(h.get("sesion")).trim().toUpperCase(Locale.ROOT);
+            c.sessionMode = v.startsWith("CAPT") || v.equals("LINEA_BASE") || v.equals("FIJA") ? Hybrid.SessionMode.CAPTURED : Hybrid.SessionMode.RANDOM;
+        }
         c.normalize();
         try {
             if (h.get("llavePublicaServidor") != null && !String.valueOf(h.get("llavePublicaServidor")).isBlank())

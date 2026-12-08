@@ -39,6 +39,7 @@ final class CryptoPanel extends JPanel {
     private final JComboBox<String> keyWrap = new JComboBox<>(new String[]{"RSA-OAEP-256"});
     private final JComboBox<String> content = new JComboBox<>(new String[]{"JWE_DIR", "AES_RAW"});
     private final JComboBox<String> keyFormat = new JComboBox<>(new String[]{"BINARY", "BASE64"});
+    private final JComboBox<String> sessionMode = new JComboBox<>(new String[]{"ALEATORIA", "CAPTURADA"});
     private final JComboBox<String> paramScope = new JComboBox<>(new String[]{"QUERY", "BODY", "BOTH"});
     private final JTextField paramFields = new JTextField(28);
     private final JCheckBox verboseLog = new JCheckBox("Registrar el proceso criptográfico en el log de Burp (Output)", true);
@@ -114,6 +115,7 @@ final class CryptoPanel extends JPanel {
         row(alg, "", verboseLog);
         hy.add(alg);
         JPanel where = grid("Dónde viajan los valores");
+        row(where, "x-key / x-iv de cada request", sessionMode, "ALEATORIA = nuevos por request · CAPTURADA = los del request capturado (línea base): data se cifra con su llave AES");
         row(where, "Nombre de la llave", keyName);
         row(where, "Nombre del IV", ivName);
         row(where, "Llave e IV en", carrier, "HEADER = cabeceras · QUERY = parámetros de la URL");
@@ -296,6 +298,7 @@ final class CryptoPanel extends JPanel {
             keyWrap.setSelectedItem("RSA-OAEP-256");
             content.setSelectedItem(str(h.getOrDefault("contenido", "AES_RAW")));
             keyFormat.setSelectedItem(str(h.getOrDefault("formatoLlave", "BINARY")));
+            sessionMode.setSelectedItem(str(h.getOrDefault("sesion", "ALEATORIA")).toUpperCase().startsWith("CAPT") ? "CAPTURADA" : "ALEATORIA");
             paramScope.setSelectedItem(str(h.getOrDefault("alcanceParametros", "QUERY")));
             paramFields.setText(join(h.get("camposParametros")));
             encoding.setSelectedItem(str(h.getOrDefault("codificacion", "BASE64")));
@@ -334,6 +337,7 @@ final class CryptoPanel extends JPanel {
             h.put("envolturaLlave", "RSA-OAEP-256");
             h.put("contenido", content.getSelectedItem());
             h.put("formatoLlave", keyFormat.getSelectedItem());
+            h.put("sesion", sessionMode.getSelectedItem());
             h.put("alcanceParametros", paramScope.getSelectedItem());
             h.put("camposParametros", split(paramFields.getText()));
             h.put("codificacion", encoding.getSelectedItem());

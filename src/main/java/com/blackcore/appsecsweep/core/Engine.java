@@ -23,6 +23,11 @@ public final class Engine {
         void runFinished(int run, String metrics);
         /** Pide al usuario el texto plano de un cuerpo cifrado que no se pudo descifrar (null = cancelar). */
         String askPlaintext(String endpoint, String captured);
+        /**
+         * Modo "x-key/x-iv del request capturado" sin la llave privada del gatekeeper: pide la llave AES de ese request
+         * (Base64). null = usar x-key/x-iv aleatorios.
+         */
+        default String askAesKey(String endpoint, String keyName, String ivName) { return null; }
         /** Flujo generado automáticamente en una corrida (se agrega a la pestaña Flujos). */
         default void flowGenerated(com.blackcore.appsecsweep.core.flow.Flow f) { }
     }
@@ -97,7 +102,7 @@ public final class Engine {
 
         // 1) Ambiente y texto plano
         Environment env = p.environmentFor(host, path);
-        Transport tr = new Transport(env);
+        Transport tr = new Transport(env).sessionMode(p.sessionOverride);
         String envName = env == null ? "-" : env.name;
         HttpRequest logical = captured;
         if (tr.paramsMode()) {
@@ -128,6 +133,29 @@ public final class Engine {
                 } else plain = body; // ya estaba en texto plano (capturado antes del cifrado)
             }
             logical = tr.logicalFrom(captured, plain);
+        }
+
+        // 1a) x-key/x-iv: los del request capturado (línea base) o aleatorios por request
+        if (tr.hybrid()) {
+            com.blackcore.appsecsweep.crypto.Hybrid.Config hc = env.hybrid;
+            if (tr.capturedKeys() && !tr.hasFixedSession()) {
+                if (tr.keyOf(captured) == null || tr.ivOf(captured) == null) {
+                    api.logging().logToOutput("[AppSec Sweep] " + endpoint + ": el request capturado no trae " + hc.keyName + "/" + hc.ivName
+                            + "; se usarán valores aleatorios por request");
+                } else {
+                    String k = sink.askAesKey(endpoint, hc.keyName, hc.ivName);
+                    if (k != null && !k.isBlank()) {
+                        try {
+                            tr.adoptCaptured(captured, k.trim());
+                        } catch (Exception e) {
+                            api.logging().logToError("[AppSec Sweep] Llave AES no válida para " + hc.keyName + " capturado: " + e.getMessage()
+                                    + " · se usarán valores aleatorios");
+                        }
+                    }
+                }
+            }
+            api.logging().logToOutput("[AppSec Sweep] " + endpoint + ": " + hc.keyName + "/" + hc.ivName + " = "
+                    + (tr.hasFixedSession() ? "los del request capturado (línea base), en todas las pruebas" : "aleatorios por request"));
         }
 
         // 1b) Puntos de inserción marcados (§…§ o selección)
@@ -179,7 +207,8 @@ public final class Engine {
                 base.analysisBody().toLowerCase(Locale.ROOT));
 
         Result baseRow = row(run, endpoint, host, modeLabel, envName, baseCase, base.rr, baseline.status(), baseline.length(),
-                base.ms, Result.Verdict.BASE, "Respuesta de referencia" + (tr.active() ? " (" + env.schemeLabel() + ")" : ""), p);
+                base.ms, Result.Verdict.BASE, "Respuesta de referencia" + (tr.active() ? " (" + env.schemeLabel()
+                        + (tr.hybrid() ? (tr.hasFixedSession() ? " · x-key/x-iv del request capturado" : " · x-key/x-iv aleatorios") : "") + ")" : ""), p);
         baseRow.requestPlain = tr.active() ? tr.plainView(logical) : null;
         baseRow.responsePlain = base.plain;
         sink.add(baseRow);
@@ -283,7 +312,7 @@ public final class Engine {
             api.logging().logToOutput("[AppSec Sweep] " + flows.size() + " flujo(s) en " + endpoint + ": "
                     + String.join(" · ", flows.stream().map(f -> f.name).toList()));
             com.blackcore.appsecsweep.core.flow.FlowRunner runner = new com.blackcore.appsecsweep.core.flow.FlowRunner(
-                    w -> api.http().sendRequest(w), req -> env);
+                    w -> api.http().sendRequest(w), req -> env).transports(e -> e == env ? tr.sameSession().verbose(true) : new Transport(e).verbose(true));
             for (com.blackcore.appsecsweep.core.flow.Flow f : flows) {
                 if (cancelled.get()) break;
                 sink.flowGenerated(f);

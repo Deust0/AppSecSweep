@@ -4,7 +4,7 @@ Extensión de Burp Suite (Java 17, Montoya API) que automatiza las pruebas inici
 de un banco: APIs vía APIM, microservicios directos, gatekeepers con cifrado (JWE o híbrido x-key/x-iv) y aplicaciones web.
 Autor/usuario: AppSec Engineer (pentester de APIs bancarias). Idioma de la UI, mensajes y documentación: **español**.
 
-## Estado actual: v0.5.0
+## Estado actual: v0.5.1
 Compilada y probada SOLO contra stubs de la Montoya API (`dev/stubs`) en un entorno sin Burp. **Lo primero en esta sesión:
 compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corregir cualquier diferencia de firmas**
 (`NoSuchMethodError`, `AbstractMethodError`). APIs de Montoya usadas que conviene verificar primero:
@@ -15,7 +15,7 @@ compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corr
 `Preferences.deleteString`, `PersistedObject.*` (solo para importar historial de la v0.3).
 
 ## Compilar, cargar, probar
-- `./gradlew jar` → `build/libs/appsec-sweep-0.5.0.jar` → Burp: Extensions → Installed → Add → Java.
+- `./gradlew jar` → `build/libs/appsec-sweep-0.5.1.jar` → Burp: Extensions → Installed → Add → Java.
 - Pruebas sin Burp (lógica, cifrado, clasificación, persistencia y vistas): compilar `src` + `dev/stubs` + `dev/tests` con `javac`
   (los stubs tienen *hooks* en `burp.api.montoya.testhooks.Hooks` para los métodos estáticos). `dev/tests` usa llaves de prueba en
   `/tmp/keys` (generarlas con openssl: `gk-*` = gatekeeper, `cli-*` = cliente). `dev/hybrid_server.py` y `dev/jwe_check.py`
@@ -105,3 +105,11 @@ La v0.4.1 generaba una imagen sintética (`EvidenceImage`). Se conserva el relea
 - Pruebas nuevas: `dev/tests/.../core/T6` (descifrado automático), `T7` (flujos contra backend simulado), `dev/Shots4`
   (captura de la pestaña Flujos con xvfb-run). `T4` cubre JWE_DIR, llave Base64 y PARAMS_JWE; `dev/hybrid_server.py`
   verifica JWE_DIR con Python `cryptography`.
+
+## v0.5.1 — x-key / x-iv del request capturado
+- `Hybrid.SessionMode` (RANDOM | CAPTURED; perfil `"sesion": "ALEATORIA" | "CAPTURADA"`) y `Profile.sessionOverride` (diálogo de
+  la corrida). En CAPTURED, `Transport.fix(session, encKey, encIv)` reenvía los x-key/x-iv EXACTOS del request capturado
+  (RSA-OAEP es aleatorio: re-envolver daría otro x-key) y cifra data/parámetros con su llave/IV (`keysFor`, `sealBody`).
+  La sesión sale de `unwrap`/`unwrapParams` (privada del gatekeeper) o de `adoptCaptured` (llave AES pedida con
+  `Engine.Sink.askAesKey`, no se guarda). `Transport.sameSession()` la comparte con los flujos de la corrida.
+  `LiveCrypto.reencrypt` / `encryptIfMarked` conservan x-key/x-iv en CAPTURED. Prueba: `dev/tests/.../core/T8`.

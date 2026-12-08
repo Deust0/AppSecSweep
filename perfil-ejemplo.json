@@ -101,6 +101,7 @@
         "envolturaLlave": "RSA-OAEP-256",
         "contenido": "JWE_DIR",
         "formatoLlave": "BINARY",
+        "sesion": "ALEATORIA",
         "codificacion": "BASE64URL",
         "nombreLlave": "x-key",
         "nombreIv": "x-iv",

@@ -117,6 +117,8 @@ public final class Profile {
     public final List<Environment> environments = new ArrayList<>();
     /** null = automático por host; NO_ENV = ninguno; otro = forzado. */
     public Environment forcedEnvironment;
+    /** x-key/x-iv en esta corrida: null = según el perfil de cifrado; RANDOM o CAPTURED lo fuerzan. */
+    public com.blackcore.appsecsweep.crypto.Hybrid.SessionMode sessionOverride;
     public static final Environment NO_ENV = new Environment();
     static { NO_ENV.name = "Ninguno (sin cifrado)"; }
 
