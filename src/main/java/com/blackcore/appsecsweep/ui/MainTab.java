@@ -219,6 +219,27 @@ public final class MainTab extends JPanel implements Engine.Sink {
         });
     }
 
+    @Override public String askAesKey(String endpoint, String keyName, String ivName) {
+        AtomicReference<String> out = new AtomicReference<>();
+        Runnable ask = () -> {
+            JPasswordField f = new JPasswordField(48);
+            JPanel p = new JPanel(new BorderLayout(0, 8));
+            p.add(new JLabel("<html><b>" + endpoint + "</b><br>Se reenviarán los <b>" + keyName + " / " + ivName + "</b> del request capturado "
+                    + "(línea base) en todas las pruebas,<br>pero la llave privada del gatekeeper no está cargada para descifrar " + keyName + ".<br>"
+                    + "Pega la <b>llave AES</b> de ese request (Base64 o Base64URL; 32 bytes o su texto Base64). No se guarda.<br>"
+                    + "Cancelar = usar " + keyName + "/" + ivName + " aleatorios por request.</html>"), BorderLayout.NORTH);
+            p.add(f, BorderLayout.CENTER);
+            if (JOptionPane.showConfirmDialog(this, p, "AppSec Sweep — llave AES del request capturado", JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) out.set(new String(f.getPassword()));
+        };
+        try {
+            if (SwingUtilities.isEventDispatchThread()) ask.run(); else SwingUtilities.invokeAndWait(ask);
+        } catch (InterruptedException | InvocationTargetException e) {
+            return null;
+        }
+        return out.get();
+    }
+
     @Override public String askPlaintext(String endpoint, String captured) {
         AtomicReference<String> out = new AtomicReference<>();
         Runnable ask = () -> {

@@ -132,7 +132,13 @@ public final class LiveCrypto {
      * La sesión queda recordada para descifrar la respuesta.
      */
     public Transport.Wire encrypt(HttpRequest logical, Environment env) throws Exception {
+        return encrypt(logical, env, null, null, null);
+    }
+
+    /** Con sesión fija (modo CAPTURED): se reenvían esos x-key/x-iv y se cifra con su llave/IV. */
+    public Transport.Wire encrypt(HttpRequest logical, Environment env, Hybrid.Session fixed, String encKey, String encIv) throws Exception {
         Transport tr = new Transport(env).verbose(true);
+        if (fixed != null && encKey != null && encIv != null) tr.fix(fixed, encKey, encIv);
         Transport.Wire w = tr.seal(logical.withRemovedHeader(ENCRYPT_HEADER));
         if (env.hasHybrid() && w.session() != null) remember(keyOf(w.request(), env), w.session());
         return w;
@@ -143,6 +149,15 @@ public final class LiveCrypto {
         Environment env = envFor(original);
         if (env == null) throw new IllegalStateException("Ningún perfil de cifrado coincide con " + host(original));
         Transport tr = new Transport(env);
+        // Modo CAPTURED: se conservan los x-key/x-iv del request y su llave (recordada o recuperada con la privada)
+        Hybrid.Session keep = null;
+        String ek = null, ei = null;
+        if (tr.capturedKeys()) {
+            ek = tr.keyOf(original);
+            ei = tr.ivOf(original);
+            keep = ek == null ? null : sessions.get(ek.trim());
+            if (keep == null && ek != null) keep = decryptRequest(original).session();
+        }
         HttpRequest logical;
         if (tr.paramsMode()) {
             // Vista "MÉTODO ruta\n\ncuerpo"
@@ -158,7 +173,7 @@ public final class LiveCrypto {
             tr.cipherOf(original); // conserva envoltorios JSON/form del cable
             logical = tr.logicalFrom(original, editedPlain);
         }
-        return encrypt(logical, env).request();
+        return encrypt(logical, env, keep, ek, ei).request();
     }
 
     /** HttpHandler: si el request trae {@value #ENCRYPT_HEADER}, se cifra antes de salir. null = no aplica. */
@@ -167,7 +182,18 @@ public final class LiveCrypto {
         if (mark == null) return null;
         Environment env = mark.isBlank() || mark.trim().equals("1") || mark.trim().equalsIgnoreCase("true") ? envFor(r) : envByName(mark);
         if (env == null) throw new IllegalStateException("No hay perfil de cifrado para " + ENCRYPT_HEADER + ": " + mark);
-        return encrypt(r.withRemovedHeader(ENCRYPT_HEADER), env).request();
+        HttpRequest clean = r.withRemovedHeader(ENCRYPT_HEADER);
+        // Modo CAPTURED: si el request ya trae x-key/x-iv de una sesión conocida, se reutilizan
+        if (env.hasHybrid() && env.hybrid.sessionMode == Hybrid.SessionMode.CAPTURED) {
+            Transport t = new Transport(env);
+            String ek = t.keyOf(clean), ei = t.ivOf(clean);
+            Hybrid.Session s = ek == null ? null : sessions.get(ek.trim());
+            if (s == null && ek != null && ei != null && env.hybrid.capturePrivateKey != null) {
+                try { s = Hybrid.recover(ek, ei, env.hybrid, env.hybrid.capturePrivateKey); } catch (Exception ignored) { }
+            }
+            if (s != null) return encrypt(clean, env, s, ek, ei).request();
+        }
+        return encrypt(clean, env).request();
     }
 
     private static String keyOf(HttpRequest r, Environment env) {

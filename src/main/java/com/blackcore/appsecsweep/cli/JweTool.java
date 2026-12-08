@@ -18,8 +18,8 @@ import java.util.Map;
 /**
  * Generador / verificador del JWE del gatekeeper desde la línea de comandos (sin Burp):
  * <pre>
- *   java -cp appsec-sweep-0.5.0.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -aes-payload payload.json
- *   java -cp appsec-sweep-0.5.0.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -iv IV -aes-payload payload.json
+ *   java -cp appsec-sweep-0.5.1.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -aes-payload payload.json
+ *   java -cp appsec-sweep-0.5.1.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -iv IV -aes-payload payload.json
  *   ... -rsa-pub gatekeeper.pem [-key-format base64]   → además genera x-key con RSA-OAEP-256
  *   ... -decrypt JWE -key KEY [-iv IV]                  → descifra y valida (IV del JWE = x-iv)
  *   ... -x-key VALOR -x-iv VALOR -rsa-priv priv.pem -decrypt JWE   → recupera la llave AES de x-key y descifra

@@ -31,7 +31,8 @@ public final class HybridTests {
         HttpRequest logical = c.base;
         String k = cfg.keyName, iv = cfg.ivName;
         try {
-            Hybrid.Sealed good = Hybrid.seal(plain, cfg);
+            // Base: con los x-key/x-iv de la corrida (los del request capturado o nuevos)
+            Hybrid.Sealed good = tr.sealBody(plain.getBytes(StandardCharsets.UTF_8), null);
             Hybrid.Session s = good.session();
 
             add(out, "Texto plano sin cifrar (sin " + k + "/" + iv + ")", plainWire(tr, logical, cfg), null,
@@ -94,8 +95,9 @@ public final class HybridTests {
         HttpRequest logical = c.base;
         String k = cfg.keyName, iv = cfg.ivName;
         try {
-            Hybrid.Session s = Hybrid.newSession(cfg);
-            String ek = Hybrid.wrapKey(cfg, s, cfg.serverPublicKey, null), ei = Hybrid.encodeIv(cfg, s, cfg.serverPublicKey, null);
+            Hybrid.Sealed base = tr.sealBody(new byte[0], null); // x-key/x-iv de la corrida (capturados o nuevos)
+            Hybrid.Session s = base.session();
+            String ek = base.encKey(), ei = base.encIv();
             add(out, "Parámetros en claro (sin " + k + "/" + iv + ")", tr.withEnvHeaders(logical), null, "El gatekeeper no debe aceptar parámetros sin cifrar");
             add(out, "Sin " + k, tr.sealParams(logical, s, null, ei, null, null), s, "Falta la llave de sesión");
             add(out, "Sin " + iv, tr.sealParams(logical, s, ek, null, null, null), s, "Falta el IV");

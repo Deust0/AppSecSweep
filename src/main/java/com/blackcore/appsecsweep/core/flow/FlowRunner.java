@@ -44,10 +44,15 @@ public final class FlowRunner {
     private final Sender sender;
     private final Function<HttpRequest, Environment> envFor;
 
+    /** Transporte por ambiente: por defecto uno nuevo; en una corrida, el de la corrida (mismo modo de x-key/x-iv). */
+    private Function<Environment, Transport> transports = e -> new Transport(e).verbose(true);
+
     public FlowRunner(Sender sender, Function<HttpRequest, Environment> envFor) {
         this.sender = sender;
         this.envFor = envFor;
     }
+
+    public FlowRunner transports(Function<Environment, Transport> t) { transports = t; return this; }
 
     /** Ejecuta el flujo completo (o hasta el paso {@code upTo}, 1..N; 0 = todos). */
     public Run run(Flow f, int upTo, BooleanSupplier cancelled) {
@@ -92,13 +97,13 @@ public final class FlowRunner {
             if (s.fromStep > 0 && s.fromStep <= prev.size() && prev.get(s.fromStep - 1).wire() != null) {
                 StepRun src = prev.get(s.fromStep - 1);
                 env = envFor.apply(src.wire());
-                tr = env == null ? null : new Transport(env).verbose(true);
+                tr = env == null ? null : transports.apply(env);
                 session = sessions.get(s.fromStep - 1);
                 wire = mutate(src.wire(), s.mutation, env, session, notes);
             } else {
                 logical = build(f, substitute(s.request, vars, notes));
                 env = s.encrypt ? envFor.apply(logical) : null;
-                tr = env != null && env.hasCrypto() ? new Transport(env).verbose(true) : null;
+                tr = env != null && env.hasCrypto() ? transports.apply(env) : null;
                 if (tr != null) {
                     Transport.Wire w = tr.seal(logical);
                     wire = w.request();

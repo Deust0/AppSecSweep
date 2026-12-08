@@ -40,6 +40,11 @@ public final class Hybrid {
     public enum KeyFormat { BINARY, BASE64 }
     /** Modo parámetros JWE: dónde están los parámetros a cifrar. */
     public enum ParamScope { QUERY, BODY, BOTH }
+    /**
+     * Llave AES e IV de cada request: RANDOM = nuevos por request (x-key/x-iv variables);
+     * CAPTURED = los del request capturado (línea base): se reenvían los mismos x-key/x-iv y se cifra con su llave/IV.
+     */
+    public enum SessionMode { RANDOM, CAPTURED }
 
     /** Configuración completa del esquema (editable desde la pestaña Cifrado o el perfil JSON). */
     public static final class Config {
@@ -59,6 +64,7 @@ public final class Hybrid {
         public String field = "data";                       // campo JSON (admite a.b) o nombre del parámetro
         public ParamScope paramScope = ParamScope.QUERY;    // PARAMS_JWE: query, body o ambos
         public List<String> paramFields = new ArrayList<>(); // PARAMS_JWE: vacío = detectar (valores que parecen JWE)
+        public SessionMode sessionMode = SessionMode.RANDOM;
         public ResponseMode responseMode = ResponseMode.SAME_KEY;
         public String responseField = "";                   // vacío = detectar automáticamente
         public PublicKey serverPublicKey;                   // cifra la llave AES de cada request
@@ -71,7 +77,7 @@ public final class Hybrid {
             c.encoding = encoding; c.content = content; c.keyFormat = keyFormat; c.encryptIv = encryptIv;
             c.keyName = keyName; c.ivName = ivName; c.carrier = carrier; c.placement = placement; c.field = field;
             c.paramScope = paramScope; c.paramFields = new ArrayList<>(paramFields);
-            c.responseMode = responseMode; c.responseField = responseField;
+            c.responseMode = responseMode; c.responseField = responseField; c.sessionMode = sessionMode;
             c.serverPublicKey = serverPublicKey; c.clientPrivateKey = clientPrivateKey; c.capturePrivateKey = capturePrivateKey;
             return c;
         }
@@ -93,6 +99,7 @@ public final class Hybrid {
 
         public String summary() {
             return contentLabel() + " + " + keyWrap + (keyFormat == KeyFormat.BASE64 ? " (llave en Base64)" : "")
+                    + (sessionMode == SessionMode.CAPTURED ? " · " + keyName + "/" + ivName + " del request capturado" : "")
                     + " · " + keyName + "/" + ivName + " en " + (carrier == Carrier.HEADER ? "cabeceras" : "query")
                     + " · cifrado en " + switch (placement) {
                         case BODY_RAW -> "body";
