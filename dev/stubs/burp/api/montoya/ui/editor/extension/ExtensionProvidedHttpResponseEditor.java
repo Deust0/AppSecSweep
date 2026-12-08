@@ -1,0 +1,1 @@
+package burp.api.montoya.ui.editor.extension; public interface ExtensionProvidedHttpResponseEditor extends ExtensionProvidedEditor { burp.api.montoya.http.message.responses.HttpResponse getResponse(); }

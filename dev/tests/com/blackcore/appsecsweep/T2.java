@@ -16,12 +16,12 @@ public class T2 {
     var pub = Pem.publicKey(K+"gk-pub.pem"); var pub1 = Pem.publicKey(K+"gk-pub-pkcs1.pem"); var pubc = Pem.publicKey(K+"gk-cert.pem");
     p("PEM equal: "+pub.equals(pub1)+" "+pub.equals(pubc)+" "+java.util.Arrays.equals(priv1.getEncoded(),priv8.getEncoded()));
     int ok=0, tot=0;
-    for (String alg: List.of("RSA-OAEP-256","RSA-OAEP","RSA1_5")) for (String enc: List.of("A128GCM","A192GCM","A256GCM","A128CBC-HS256","A192CBC-HS384","A256CBC-HS512")) {
+    for (String alg: List.of("RSA-OAEP-256")) for (String enc: List.of("A128GCM","A192GCM","A256GCM","A128CBC-HS256","A192CBC-HS384","A256CBC-HS512")) {
       Jwe.Params pr=new Jwe.Params(); pr.alg=alg; pr.enc=enc; pr.publicKey=pub1; pr.privateKey=priv1; pr.kid="qa-2026";
       String c=Jwe.encrypt("{\"cuenta\":\"220\",\"monto\":10.5,\"ñ\":\"á\"}", pr); tot++;
       if (Jwe.decrypt(c, pr).equals("{\"cuenta\":\"220\",\"monto\":10.5,\"ñ\":\"á\"}")) ok++;
       if (alg.equals("RSA-OAEP-256") && enc.equals("A256GCM")) Files.writeString(Path.of("/tmp/keys/java1.jwe"), c);
-      if (alg.equals("RSA-OAEP") && enc.equals("A128CBC-HS256")) Files.writeString(Path.of("/tmp/keys/java2.jwe"), c);
+      if (enc.equals("A128CBC-HS256")) Files.writeString(Path.of("/tmp/keys/java2.jwe"), c);
     }
     Jwe.Params d=new Jwe.Params(); d.alg="dir"; d.enc="A256GCM"; d.sharedSecret=new byte[32];
     tot++; if (Jwe.decrypt(Jwe.encrypt("hola",d),d).equals("hola")) ok++;

@@ -138,7 +138,7 @@ public class T3 {
     Constructor<?> hk = hc.getDeclaredConstructor(MontoyaApi.class); hk.setAccessible(true); Object h = hk.newInstance(api2);
     Method save = hc.getDeclaredMethod("save", Result.class); save.setAccessible(true);
     Method upd = hc.getDeclaredMethod("updateGroup", Collection.class); upd.setAccessible(true);
-    Method meta = hc.getDeclaredMethod("saveMeta", List.class, Map.class); meta.setAccessible(true);
+    Method meta = hc.getDeclaredMethod("saveMeta", List.class, Map.class, List.class); meta.setAccessible(true);
     Method load = hc.getDeclaredMethod("load"); load.setAccessible(true);
     Method clear = hc.getDeclaredMethod("clearAll"); clear.setAccessible(true);
     List<Result> rs = new ArrayList<>();
@@ -146,7 +146,7 @@ public class T3 {
       r.test=new TestCase(Profile.M_CHARS,"JSON","monto","100'",dl,TestCase.Expect.PROBE,"n"); r.verdict=Result.Verdict.FALLA; r.reason="r"; r.validation="v"; r.group="HU-1";
       r.rr = new RR(dl, new Resp(200, List.of(), "{}")); r.status=200; save.invoke(h, r); rs.add(r); }
     rs.get(2).group = "TS-77 Tarjeta de seguridad"; upd.invoke(h, List.of(rs.get(2)));
-    meta.invoke(h, List.of("HU-1","TS-77 Tarjeta de seguridad"), Map.of("GET api/v1/x1","Consulta de saldo"));
+    meta.invoke(h, List.of("HU-1","TS-77 Tarjeta de seguridad"), Map.of("GET api/v1/x1","Consulta de saldo"), List.of());
     Thread.sleep(500);
     Object loaded = load.invoke(h);
     List<Result> lr = res(loaded);

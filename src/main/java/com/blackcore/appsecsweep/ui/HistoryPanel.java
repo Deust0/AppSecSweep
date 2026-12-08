@@ -18,7 +18,7 @@ import java.util.function.Consumer;
 final class HistoryPanel extends JPanel {
 
     private final ResultStore store;
-    private final DefaultMutableTreeNode root = new DefaultMutableTreeNode("Tarjetas / HU");
+    private DefaultMutableTreeNode root = new DefaultMutableTreeNode("Tarjetas / HU");
     private final DefaultTreeModel model = new DefaultTreeModel(root);
     private final JTree tree = new JTree(model);
     private final javax.swing.Timer refresh;
@@ -64,6 +64,10 @@ final class HistoryPanel extends JPanel {
         JButton delSel = btn("Eliminar seleccionados", this::deleteSelected);
         delSel.setForeground(Palette.RED);
         bar.add(delSel);
+        JButton delRun = btn("Eliminar corrida…", this::deleteRun);
+        delRun.setForeground(Palette.RED);
+        delRun.setToolTipText("Elige una corrida (escaneo) de la tarjeta seleccionada y bórrala");
+        bar.add(delRun);
         JButton delAll = btn("Borrar TODO el historial", () -> {
             if (JOptionPane.showConfirmDialog(this, "<html>Se eliminarán <b>todos</b> los resultados, tarjetas y alias del historial local.<br>"
                     + "Esta acción no se puede deshacer.</html>", "Borrar historial", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE)
@@ -99,6 +103,9 @@ final class HistoryPanel extends JPanel {
         note.setBorder(new EmptyBorder(0, 6, 8, 6));
         add(note, BorderLayout.SOUTH);
 
+        addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing() && dirty) rebuild();
+        });
         refresh = new javax.swing.Timer(600, e -> rebuild());
         refresh.setRepeats(false);
         store.onChange(refresh::restart);
@@ -113,14 +120,19 @@ final class HistoryPanel extends JPanel {
 
     private void info(String m) { JOptionPane.showMessageDialog(this, m, "AppSec Sweep", JOptionPane.INFORMATION_MESSAGE); }
 
+    private boolean dirty;
+
     private void rebuild() {
+        if (!isShowing()) { dirty = true; return; }
+        dirty = false;
         Set<String> expanded = new HashSet<>();
         for (int i = 0; i < tree.getRowCount(); i++) {
             TreePath p = tree.getPathForRow(i);
             if (tree.isExpanded(p) && ((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof Node n && n.endpoint() == null)
                 expanded.add(n.group());
         }
-        root.removeAllChildren();
+        // Raíz nueva: el árbol recalcula todas sus filas (evita filas encimadas tras recargar el historial)
+        root = new DefaultMutableTreeNode(root.getUserObject());
         Map<String, Map<String, EnumMap<Result.Verdict, Integer>>> byGroup = new LinkedHashMap<>();
         Map<String, Long> lastTs = new HashMap<>();
         for (String g : store.groups()) byGroup.put(g, new LinkedHashMap<>());
@@ -138,7 +150,7 @@ final class HistoryPanel extends JPanel {
                 gn.add(new DefaultMutableTreeNode(new Node(g.getKey(), e.getKey(), e.getValue(), 0, store)));
             root.add(gn);
         }
-        model.reload();
+        model.setRoot(root);
         tree.expandRow(0);
         for (int i = 0; i < tree.getRowCount(); i++) {
             TreePath p = tree.getPathForRow(i);
@@ -170,6 +182,33 @@ final class HistoryPanel extends JPanel {
         Set<String> eps = new HashSet<>();
         for (Node n : sel) if (n.endpoint() == null) groups.add(n.group()); else eps.add(n.group() + "\u0000" + n.endpoint());
         store.move(r -> groups.contains(r.group) || eps.contains(r.group + "\u0000" + r.endpoint), target);
+    }
+
+    /** Elimina una corrida (escaneo) de la tarjeta seleccionada. */
+    private void deleteRun() {
+        String g = selectedGroup();
+        if (g == null && !selectedEndpoints().isEmpty()) g = selectedEndpoints().get(0).group();
+        if (g == null) { info("Selecciona una tarjeta (o un endpoint de ella)."); return; }
+        String card = g;
+        Map<Integer, long[]> runs = new TreeMap<>(Comparator.reverseOrder());
+        for (Result r : store.all()) if (card.equals(r.group)) {
+            long[] v = runs.computeIfAbsent(r.run, k -> new long[]{0, Long.MAX_VALUE});
+            v[0]++;
+            if (r.timestamp > 0) v[1] = Math.min(v[1], r.timestamp);
+        }
+        if (runs.isEmpty()) { info("La tarjeta no tiene corridas."); return; }
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm");
+        String[] opts = runs.entrySet().stream().map(e -> "Corrida #" + e.getKey() + (e.getValue()[1] == Long.MAX_VALUE ? "" : " · " + f.format(new Date(e.getValue()[1])))
+                + " · " + e.getValue()[0] + " prueba(s)").toArray(String[]::new);
+        JList<String> list = new JList<>(opts);
+        list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        list.setSelectedIndex(0);
+        if (JOptionPane.showConfirmDialog(this, new Object[]{"Corridas de \"" + card + "\" a eliminar (no se puede deshacer):", new JScrollPane(list)},
+                "Eliminar corrida", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) return;
+        List<Integer> keys = new ArrayList<>(runs.keySet());
+        Set<Integer> del = new HashSet<>();
+        for (int i : list.getSelectedIndices()) del.add(keys.get(i));
+        if (!del.isEmpty()) store.delete(r -> card.equals(r.group) && del.contains(r.run));
     }
 
     private void deleteSelected() {

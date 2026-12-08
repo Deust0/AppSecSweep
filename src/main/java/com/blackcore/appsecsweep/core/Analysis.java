@@ -81,7 +81,7 @@ public final class Analysis {
     }
 
     /** Firma de la respuesta: status + cuerpo sin números, UUID, fechas ni valores que cambian entre requests. */
-    static String signature(int status, String body) {
+    public static String signature(int status, String body) {
         String n = body.length() > 4000 ? body.substring(0, 4000) : body;
         n = n.replaceAll("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<uuid>")
                 .replaceAll("\\d{4}-\\d{2}-\\d{2}[T ][0-9:.]+Z?([+-]\\d{2}:?\\d{2})?", "<fecha>")
@@ -322,7 +322,7 @@ public final class Analysis {
         b.append("<tr><td style='color:#6B7280'>").append(esc(k)).append("</td><td>").append(esc(v)).append("</td></tr>");
     }
 
-    static String esc(String s) {
+    public static String esc(String s) {
         return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 

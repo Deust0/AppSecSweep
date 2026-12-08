@@ -23,6 +23,8 @@ public final class Engine {
         void runFinished(int run, String metrics);
         /** Pide al usuario el texto plano de un cuerpo cifrado que no se pudo descifrar (null = cancelar). */
         String askPlaintext(String endpoint, String captured);
+        /** Flujo generado automáticamente en una corrida (se agrega a la pestaña Flujos). */
+        default void flowGenerated(com.blackcore.appsecsweep.core.flow.Flow f) { }
     }
 
     private final MontoyaApi api;
@@ -98,7 +100,21 @@ public final class Engine {
         Transport tr = new Transport(env);
         String envName = env == null ? "-" : env.name;
         HttpRequest logical = captured;
-        if (tr.active()) {
+        if (tr.paramsMode()) {
+            // Parámetros como JWE: descifrar cada parámetro en su lugar o pedir los valores en claro
+            HttpRequest l = tr.unwrapParams(captured);
+            if (l == null && tr.looksEncrypted(captured)) {
+                String vals = sink.askPlaintext(endpoint, "Valores en claro de los parámetros cifrados (" + String.join(", ", tr.detectedParams())
+                        + "), como a=1&b=2 o JSON {\"a\":\"1\"}:\n" + captured.path() + "\n" + (captured.bodyToString() == null ? "" : captured.bodyToString()));
+                if (vals == null) {
+                    sink.add(row(run, endpoint, host, "-", envName, baseCase, null, 0, 0, 0, Result.Verdict.ERROR_ENVIO,
+                            "Corrida cancelada: no se pudieron descifrar los parámetros y no se ingresaron en claro", p));
+                    return;
+                }
+                l = tr.withPlainParams(captured, vals);
+            }
+            logical = tr.logicalFrom(l == null ? captured : l, null);
+        } else if (tr.active()) {
             String body = captured.bodyToString();
             String plain = tr.unwrap(captured);
             if (plain == null) {
@@ -164,7 +180,7 @@ public final class Engine {
 
         Result baseRow = row(run, endpoint, host, modeLabel, envName, baseCase, base.rr, baseline.status(), baseline.length(),
                 base.ms, Result.Verdict.BASE, "Respuesta de referencia" + (tr.active() ? " (" + env.schemeLabel() + ")" : ""), p);
-        baseRow.requestPlain = tr.active() ? logical.bodyToString() : null;
+        baseRow.requestPlain = tr.active() ? tr.plainView(logical) : null;
         baseRow.responsePlain = base.plain;
         sink.add(baseRow);
         if (baseline.status() >= 400)
@@ -261,6 +277,24 @@ public final class Engine {
             }
         }
 
+        // 8) Flujos (secuenciales): de 1 a 3 según el request
+        if (p.modules.contains(Profile.M_FLOW) && !cancelled.get()) {
+            List<com.blackcore.appsecsweep.core.flow.Flow> flows = com.blackcore.appsecsweep.core.flow.FlowGenerator.generate(logical, env, p.maxFlows);
+            api.logging().logToOutput("[AppSec Sweep] " + flows.size() + " flujo(s) en " + endpoint + ": "
+                    + String.join(" · ", flows.stream().map(f -> f.name).toList()));
+            com.blackcore.appsecsweep.core.flow.FlowRunner runner = new com.blackcore.appsecsweep.core.flow.FlowRunner(
+                    w -> api.http().sendRequest(w), req -> env);
+            for (com.blackcore.appsecsweep.core.flow.Flow f : flows) {
+                if (cancelled.get()) break;
+                sink.flowGenerated(f);
+                com.blackcore.appsecsweep.core.flow.FlowRunner.Run fr = runner.run(f, 0, cancelled::get);
+                for (Result r : flowResults(run, endpoint, host, modeLabel, envName, fr, p, logical)) {
+                    counts.get(r.verdict).incrementAndGet();
+                    sink.add(r);
+                }
+            }
+        }
+
         long secs = Math.max(1, (System.currentTimeMillis() - start) / 1000);
         String metrics = String.format(
                 "Corrida #%d | %s | %d pruebas | %ds | %.1f req/s | OK %d | Falla %d | Revisar %d | Info %d | Error %d",
@@ -307,7 +341,7 @@ public final class Engine {
         Classifier.Resp resp = new Classifier.Resp(s.resp.statusCode(), s.length(), s.analysisBody(), headers(s.resp));
         Classifier.Verdicted v = Classifier.classify(tc, resp, baseline, m);
         Result r = row(run, ep, host, mode, env, tc, s.rr, resp.status(), resp.length(), s.ms, v.verdict(), v.reason(), p);
-        if (tr.active() && tc.wireOverride == null) r.requestPlain = tc.request.bodyToString();
+        if (tr.active() && tc.wireOverride == null) r.requestPlain = tr.plainView(tc.request);
         r.responsePlain = s.plain;
         return r;
     }
@@ -332,6 +366,42 @@ public final class Engine {
         r.group = p.group;
         r.timestamp = System.currentTimeMillis();
         return r;
+    }
+
+    /** Resultado de un flujo ejecutado a mano → corrida nueva en la tarjeta indicada (módulo Flujos). */
+    public void addFlowRun(com.blackcore.appsecsweep.core.flow.FlowRunner.Run fr, String group) {
+        int run = runCounter.incrementAndGet();
+        HttpRequest first = fr.steps().stream().map(com.blackcore.appsecsweep.core.flow.FlowRunner.StepRun::wire).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        if (first == null) return;
+        String host = first.httpService().host();
+        String endpoint = first.method() + " " + host + pathOnly(first.path());
+        Profile p = new Profile();
+        if (group != null) p.group = group;
+        sink.runStarted(run, endpoint, fr.steps().size());
+        int n = 0;
+        for (Result r : flowResults(run, endpoint, host, "Flujo", "-", fr, p, first)) { sink.add(r); n++; }
+        sink.runFinished(run, "Flujo \"" + fr.flow().name + "\" → " + fr.verdict().label + " (" + n + " paso(s) con condiciones)");
+    }
+
+    /** Pasos de un flujo con condiciones → filas de resultados (módulo Flujos). */
+    List<Result> flowResults(int run, String endpoint, String host, String mode, String env,
+                             com.blackcore.appsecsweep.core.flow.FlowRunner.Run fr, Profile p, HttpRequest fallback) {
+        List<Result> out = new ArrayList<>();
+        String flowName = fr.flow().name.contains(" — ") ? fr.flow().name.substring(0, fr.flow().name.indexOf(" — ")) : fr.flow().name;
+        for (com.blackcore.appsecsweep.core.flow.FlowRunner.StepRun s : fr.steps()) {
+            if (s.skipped()) continue;
+            com.blackcore.appsecsweep.core.flow.Flow.Step st = fr.flow().steps.get(s.index() - 1);
+            if (st.checks.isEmpty() && s.verdict() != Result.Verdict.ERROR_ENVIO) continue; // pasos de referencia
+            HttpRequest req = s.wire() != null ? s.wire() : fallback;
+            TestCase t = new TestCase(Profile.M_FLOW, flowName, "Paso " + s.index() + ": " + s.name(), fr.flow().hypothesis,
+                    req, TestCase.Expect.PROBE, flowName + " — " + fr.verdict().label + ": " + fr.summary());
+            t.wire(req);
+            Result r = row(run, endpoint, host, mode, env, t, s.rr(), s.status(), s.length(), s.ms(), s.verdict(), s.reason(), p);
+            r.requestPlain = s.plainRequest();
+            r.responsePlain = s.plainResponse();
+            out.add(r);
+        }
+        return out;
     }
 
     private static TestCase passiveCase(String module, String param, String observed, HttpRequest req) {

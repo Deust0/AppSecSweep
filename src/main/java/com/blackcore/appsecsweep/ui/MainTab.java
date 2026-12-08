@@ -22,6 +22,7 @@ public final class MainTab extends JPanel implements Engine.Sink {
     private final EnumMap<Result.Verdict, JLabel> chips = new EnumMap<>(Result.Verdict.class);
     private final JComboBox<String> groupFilter = new JComboBox<>();
     private final History history;
+    private final FlowsPanel flows;
     private boolean updatingCombo;
     private Runnable onStop = () -> {};
     private volatile int expected;
@@ -31,6 +32,7 @@ public final class MainTab extends JPanel implements Engine.Sink {
     public MainTab(MontoyaApi api) {
         super(new BorderLayout());
         history = new History(api);
+        flows = new FlowsPanel(api, this::saveFlows);
         store.attach(history);
         results = new ResultsPanel(api, store);
         SummaryPanel summary = new SummaryPanel(api, store, ep -> {
@@ -109,6 +111,7 @@ public final class MainTab extends JPanel implements Engine.Sink {
             groupFilter.setSelectedItem(g);
             tabs.setSelectedIndex(0);
         }));
+        tabs.addTab("Flujos", flows);
         tabs.addTab("Cifrado", new CryptoPanel(store));
         add(tabs, BorderLayout.CENTER);
 
@@ -132,7 +135,11 @@ public final class MainTab extends JPanel implements Engine.Sink {
         History.Loaded l = history.load();
         int maxId = 0, maxRun = 0;
         for (Result r : l.results()) { maxId = Math.max(maxId, r.id); maxRun = Math.max(maxRun, r.run); }
+        String savedFlows = history.loadFlows();
         SwingUtilities.invokeLater(() -> {
+            if (savedFlows != null) {
+                try { flows.load(com.blackcore.appsecsweep.core.flow.Flow.listFromJson(savedFlows)); } catch (Exception ignored) { }
+            }
             store.load(l.results(), l.groups(), l.aliases(), l.cryptoProfiles());
             if (!l.results().isEmpty()) status.setText("Historial cargado" + (l.imported() ? " (importado del proyecto de Burp)" : "") + ": "
                     + l.results().size() + " prueba(s) en " + store.groups().size() + " tarjeta(s) · " + history.folder());
@@ -140,7 +147,26 @@ public final class MainTab extends JPanel implements Engine.Sink {
         return new int[]{maxId, maxRun};
     }
 
-    public void shutdown() { history.shutdown(); }
+    public void shutdown() { saveFlows(); history.shutdown(); }
+
+    private void saveFlows() {
+        if (flows != null) history.saveFlows(com.blackcore.appsecsweep.core.flow.Flow.toJson(flows.all()));
+    }
+
+    /** Pestaña Flujos (generar, ejecutar, cabecera X-ASW-Flujo). */
+    public FlowsPanel flows() { return flows; }
+
+    /** Muestra la pestaña Flujos con los flujos generados. */
+    public void showFlows(java.util.List<com.blackcore.appsecsweep.core.flow.Flow> fs) {
+        SwingUtilities.invokeLater(() -> {
+            flows.addFlows(fs);
+            tabs.setSelectedComponent(flows);
+        });
+    }
+
+    @Override public void flowGenerated(com.blackcore.appsecsweep.core.flow.Flow f) {
+        SwingUtilities.invokeLater(() -> flows.addFlows(java.util.List.of(f)));
+    }
 
     private void updateGroups() {
         java.util.List<String> gs = store.groups();

@@ -53,7 +53,7 @@ final class ToolActions {
             if (r.rr.response() != null) api.comparer().sendToComparer(r.rr.response().toByteArray());
         })));
         m.add(cmp);
-        m.add(item("Copiar captura de Burp con recuadros (evidencia)", selection, rs -> {
+        m.add(item("Copiar captura con recuadros (evidencia)", selection, rs -> {
             MessageWindow w = MessageWindow.open(api, store, this, rs, 0);
             if (w != null) w.copyImage();
         }));

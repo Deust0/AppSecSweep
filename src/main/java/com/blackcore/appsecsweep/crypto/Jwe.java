@@ -13,15 +13,21 @@ import java.util.*;
 
 /**
  * JWE compacto (RFC 7516) solo con JCA, sin dependencias.
- * alg: RSA-OAEP-256, RSA-OAEP, RSA1_5, dir
- * enc: A128GCM, A192GCM, A256GCM, A128CBC-HS256, A192CBC-HS384, A256CBC-HS512
+ * alg: RSA-OAEP-256 (RSA/ECB/OAEPWithSHA-256AndMGF1Padding, MGF1 con SHA-256) o dir. No se usa RSA-OAEP (SHA-1) ni RSA1_5.
+ * enc: A256GCM (esquema del gatekeeper); también A128GCM, A192GCM y A*CBC-HS* para pruebas de enc no configurado.
+ * Esquema híbrido del gatekeeper: {@link #encryptDir} / {@link #decryptDir} con {"alg":"dir","enc":"A256GCM"},
+ * la llave AES de la sesión como CEK y el MISMO IV que viaja en x-iv.
  */
 public final class Jwe {
     private Jwe() {}
 
     private static final SecureRandom RNG = new SecureRandom();
-    private static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
-    private static final Base64.Decoder B64D = Base64.getUrlDecoder();
+    private static final Base64.Encoder B64E = Base64.getUrlEncoder().withoutPadding();
+    /** Encabezado del esquema del gatekeeper (orden fijo: alg, enc). */
+    public static final String DIR_ALG = "dir";
+    public static final String DIR_ENC = "A256GCM";
+    public static final int GCM_IV_BYTES = 12;
+    public static final int GCM_TAG_BYTES = 16;
 
     /** Parámetros de cifrado. */
     public static final class Params {
@@ -43,7 +49,7 @@ public final class Jwe {
         String[] p = t.split("\\.", -1);
         if (p.length != 5 || p[0].length() < 10) return false;
         try {
-            String h = new String(B64D.decode(p[0]), StandardCharsets.UTF_8);
+            String h = new String(B64.dec(p[0]), StandardCharsets.UTF_8);
             return h.contains("\"enc\"");
         } catch (IllegalArgumentException e) {
             return false;
@@ -53,7 +59,7 @@ public final class Jwe {
     @SuppressWarnings("unchecked")
     public static Map<String, Object> header(String compact) {
         String[] p = strip(compact).split("\\.", -1);
-        return (Map<String, Object>) Json.parse(new String(B64D.decode(p[0]), StandardCharsets.UTF_8));
+        return (Map<String, Object>) Json.parse(new String(B64.dec(p[0]), StandardCharsets.UTF_8));
     }
 
     public static String encrypt(String plaintext, Params prm) throws GeneralSecurityException {
@@ -85,11 +91,11 @@ public final class Jwe {
             encryptedKey = wrapKey(alg, cek, prm.publicKey);
         }
 
-        String protectedB64 = B64.encodeToString(Json.write(h).getBytes(StandardCharsets.UTF_8));
+        String protectedB64 = B64E.encodeToString(Json.write(h).getBytes(StandardCharsets.UTF_8));
         byte[] aad = protectedB64.getBytes(StandardCharsets.US_ASCII);
         byte[][] ivCtTag = contentEncrypt(enc, cek, plaintext, aad);
-        return protectedB64 + "." + B64.encodeToString(encryptedKey) + "." + B64.encodeToString(ivCtTag[0])
-                + "." + B64.encodeToString(ivCtTag[1]) + "." + B64.encodeToString(ivCtTag[2]);
+        return protectedB64 + "." + B64E.encodeToString(encryptedKey) + "." + B64E.encodeToString(ivCtTag[0])
+                + "." + B64E.encodeToString(ivCtTag[1]) + "." + B64E.encodeToString(ivCtTag[2]);
     }
 
     public static String decrypt(String compact, Params prm) throws GeneralSecurityException {
@@ -104,10 +110,10 @@ public final class Jwe {
             cek = prm.sharedSecret;
         } else {
             if (prm.privateKey == null) throw new GeneralSecurityException("No hay llave privada para descifrar");
-            cek = unwrapKey(alg, B64D.decode(p[1]), prm.privateKey);
+            cek = unwrapKey(alg, B64.dec(p[1]), prm.privateKey);
         }
         byte[] aad = p[0].getBytes(StandardCharsets.US_ASCII);
-        byte[] pt = contentDecrypt(enc, cek, B64D.decode(p[2]), B64D.decode(p[3]), B64D.decode(p[4]), aad);
+        byte[] pt = contentDecrypt(enc, cek, B64.dec(p[2]), B64.dec(p[3]), B64.dec(p[4]), aad);
         return new String(pt, StandardCharsets.UTF_8);
     }
 
@@ -119,35 +125,33 @@ public final class Jwe {
 
     // ---- Envoltura de la llave de contenido (CEK) ----
 
-    private static Cipher rsaCipher(String alg) throws GeneralSecurityException {
-        switch (alg) {
-            case "RSA-OAEP-256": return Cipher.getInstance("RSA/ECB/OAEPPadding");
-            case "RSA-OAEP": return Cipher.getInstance("RSA/ECB/OAEPPadding");
-            case "RSA1_5": return Cipher.getInstance("RSA/ECB/PKCS1Padding");
-            default: throw new GeneralSecurityException("alg no soportado: " + alg);
-        }
+    /** Único algoritmo de envoltura soportado. */
+    public static final String RSA_OAEP_256 = "RSA-OAEP-256";
+    /** Transformación JCA con MGF1 SHA-256 explícito (el proveedor usa MGF1 SHA-1 si no se indica). */
+    public static final String RSA_TRANSFORMATION = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+    private static final OAEPParameterSpec OAEP_256 =
+            new OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
+
+    /** RSA-OAEP-256 (SHA-256 + MGF1 SHA-256). Cualquier otro algoritmo se rechaza. */
+    public static byte[] rsaOaep256(int mode, Key key, byte[] in) throws GeneralSecurityException {
+        Cipher c = Cipher.getInstance(RSA_TRANSFORMATION);
+        c.init(mode, key, OAEP_256);
+        return c.doFinal(in);
     }
 
-    private static OAEPParameterSpec oaep(String alg) {
-        if ("RSA-OAEP-256".equals(alg))
-            return new OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
-        if ("RSA-OAEP".equals(alg))
-            return new OAEPParameterSpec("SHA-1", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT);
-        return null;
+    static void requireOaep256(String alg) throws GeneralSecurityException {
+        if (!RSA_OAEP_256.equals(alg))
+            throw new GeneralSecurityException("alg no soportado: " + alg + " (solo " + RSA_OAEP_256 + " o dir)");
     }
 
     private static byte[] wrapKey(String alg, byte[] cek, PublicKey pub) throws GeneralSecurityException {
-        Cipher c = rsaCipher(alg);
-        OAEPParameterSpec spec = oaep(alg);
-        if (spec != null) c.init(Cipher.ENCRYPT_MODE, pub, spec); else c.init(Cipher.ENCRYPT_MODE, pub);
-        return c.doFinal(cek);
+        requireOaep256(alg);
+        return rsaOaep256(Cipher.ENCRYPT_MODE, pub, cek);
     }
 
     private static byte[] unwrapKey(String alg, byte[] ek, PrivateKey priv) throws GeneralSecurityException {
-        Cipher c = rsaCipher(alg);
-        OAEPParameterSpec spec = oaep(alg);
-        if (spec != null) c.init(Cipher.DECRYPT_MODE, priv, spec); else c.init(Cipher.DECRYPT_MODE, priv);
-        return c.doFinal(ek);
+        requireOaep256(alg);
+        return rsaOaep256(Cipher.DECRYPT_MODE, priv, ek);
     }
 
     // ---- Cifrado de contenido ----
@@ -218,6 +222,108 @@ public final class Jwe {
         return Arrays.copyOf(mac.doFinal(), macKey.length);
     }
 
-    public static String b64url(byte[] b) { return B64.encodeToString(b); }
-    public static byte[] b64urlDecode(String s) { return B64D.decode(s); }
+    // ======================================================================
+    // Esquema del gatekeeper: JWE dir / A256GCM con IV explícito (= x-iv)
+    // ======================================================================
+
+    /** Partes de un JWE compacto, decodificadas. */
+    public record Parts(String protectedB64, Map<String, Object> header, byte[] encryptedKey, byte[] iv, byte[] ciphertext, byte[] tag) {}
+
+    @SuppressWarnings("unchecked")
+    public static Parts parts(String compact) throws GeneralSecurityException {
+        String[] p = strip(compact).split("\\.", -1);
+        if (p.length != 5) throw new GeneralSecurityException("No es un JWE compacto: tiene " + p.length + " partes (se esperan 5)");
+        try {
+            Map<String, Object> h = (Map<String, Object>) Json.parse(new String(B64.dec(p[0]), StandardCharsets.UTF_8));
+            return new Parts(p[0], h, B64.dec(p[1]), B64.dec(p[2]), B64.dec(p[3]), B64.dec(p[4]));
+        } catch (RuntimeException e) {
+            throw new GeneralSecurityException("JWE mal formado: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Genera el JWE del gatekeeper: header {"alg":"dir","enc":"A256GCM"}, CEK = llave AES de 32 bytes, IV = el IV dado
+     * (el mismo que viaja en x-iv), tag de 128 bits, AAD = protected header en Base64URL.
+     */
+    public static String encryptDir(byte[] plaintext, byte[] key, byte[] iv, CryptoLog log) throws GeneralSecurityException {
+        if (key == null || key.length != 32) throw new GeneralSecurityException("A256GCM requiere una llave AES de 32 bytes (llegó " + (key == null ? 0 : key.length) + ")");
+        if (iv == null || iv.length != GCM_IV_BYTES) throw new GeneralSecurityException("El IV debe ser de 12 bytes (llegó " + (iv == null ? 0 : iv.length) + ")");
+        String protectedB64 = B64E.encodeToString(("{\"alg\":\"" + DIR_ALG + "\",\"enc\":\"" + DIR_ENC + "\"}").getBytes(StandardCharsets.UTF_8));
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(GCM_TAG_BYTES * 8, iv));
+        c.updateAAD(protectedB64.getBytes(StandardCharsets.US_ASCII));
+        byte[] out = c.doFinal(plaintext);
+        byte[] ct = Arrays.copyOf(out, out.length - GCM_TAG_BYTES);
+        byte[] tag = Arrays.copyOfRange(out, out.length - GCM_TAG_BYTES, out.length);
+        String compact = protectedB64 + ".." + B64E.encodeToString(iv) + "." + B64E.encodeToString(ct) + "." + B64E.encodeToString(tag);
+        if (log != null) {
+            log.add("JWE (generado) alg=dir enc=A256GCM · llave AES " + CryptoLog.fingerprint(key));
+            logParts(log, protectedB64, "{\"alg\":\"dir\",\"enc\":\"A256GCM\"}", iv, ct, tag);
+        }
+        return compact;
+    }
+
+    public static String encryptDir(String plaintext, byte[] key, byte[] iv, CryptoLog log) throws GeneralSecurityException {
+        return encryptDir(plaintext.getBytes(StandardCharsets.UTF_8), key, iv, log);
+    }
+
+    /**
+     * Descifra un JWE del gatekeeper validando: header alg=dir y enc=A256GCM, clave cifrada vacía, IV de 12 bytes,
+     * tag de 128 bits y (si se da) que el IV del JWE coincida con x-iv.
+     */
+    public static String decryptDir(String compact, byte[] key, byte[] expectedIv, CryptoLog log) throws GeneralSecurityException {
+        Parts p = parts(compact);
+        if (log != null) logParts(log, p.protectedB64(), Json.write(p.header()), p.iv(), p.ciphertext(), p.tag());
+        validateDir(p, log);
+        if (expectedIv != null) {
+            if (MessageDigest.isEqual(expectedIv, p.iv())) { if (log != null) log.ok("El IV del JWE coincide con x-iv"); }
+            else if (log != null) log.warn("El IV del JWE (" + B64E.encodeToString(p.iv()) + ") NO coincide con x-iv (" + B64E.encodeToString(expectedIv)
+                    + "): el backend debe usar el mismo IV en ambos");
+        }
+        if (key == null || key.length != 32) throw new GeneralSecurityException("A256GCM requiere una llave AES de 32 bytes (llegó " + (key == null ? 0 : key.length) + ")");
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(GCM_TAG_BYTES * 8, p.iv()));
+        c.updateAAD(p.protectedB64().getBytes(StandardCharsets.US_ASCII));
+        byte[] in = new byte[p.ciphertext().length + p.tag().length];
+        System.arraycopy(p.ciphertext(), 0, in, 0, p.ciphertext().length);
+        System.arraycopy(p.tag(), 0, in, p.ciphertext().length, p.tag().length);
+        try {
+            byte[] pt = c.doFinal(in);
+            if (log != null) log.ok("AES-GCM: tag verificado, " + pt.length + " bytes de texto plano");
+            return new String(pt, StandardCharsets.UTF_8);
+        } catch (GeneralSecurityException e) {
+            if (log != null) log.warn("AES-GCM: el tag no verifica (llave, IV, header o ciphertext no corresponden)");
+            throw new GeneralSecurityException("Tag GCM inválido: la llave, el IV, el header o el ciphertext no corresponden", e);
+        }
+    }
+
+    /** Valida el encabezado y las longitudes del JWE del gatekeeper. */
+    public static void validateDir(Parts p, CryptoLog log) throws GeneralSecurityException {
+        Object alg = p.header().get("alg"), enc = p.header().get("enc");
+        if (!DIR_ALG.equals(alg) || !DIR_ENC.equals(enc)) {
+            if (log != null) log.warn("Header inválido: alg=" + alg + " enc=" + enc + " (se espera alg=dir enc=A256GCM)");
+            throw new GeneralSecurityException("Header del JWE inválido: alg=" + alg + ", enc=" + enc + " (se espera alg=dir, enc=A256GCM)");
+        }
+        if (log != null) log.ok("Header válido: alg=dir enc=A256GCM");
+        if (p.encryptedKey().length != 0 && log != null) log.warn("Con alg=dir la parte de clave cifrada debe ir vacía (trae " + p.encryptedKey().length + " bytes)");
+        if (p.iv().length != GCM_IV_BYTES) {
+            if (log != null) log.warn("IV de " + p.iv().length + " bytes (se esperan 12)");
+            throw new GeneralSecurityException("IV del JWE de " + p.iv().length + " bytes (se esperan 12)");
+        }
+        if (p.tag().length != GCM_TAG_BYTES) {
+            if (log != null) log.warn("Tag de " + p.tag().length * 8 + " bits (se esperan 128)");
+            throw new GeneralSecurityException("Tag del JWE de " + p.tag().length * 8 + " bits (se esperan 128)");
+        }
+        if (log != null) log.ok("IV de 12 bytes y tag de 128 bits");
+    }
+
+    static void logParts(CryptoLog log, String protectedB64, String headerJson, byte[] iv, byte[] ct, byte[] tag) {
+        log.add("protected header: " + headerJson + "  (" + protectedB64 + ")");
+        log.add("iv: " + B64E.encodeToString(iv) + "  (" + iv.length + " bytes)");
+        log.add("ciphertext: " + B64E.encodeToString(ct) + "  (" + ct.length + " bytes)");
+        log.add("tag: " + B64E.encodeToString(tag) + "  (" + tag.length * 8 + " bits)");
+    }
+
+    public static String b64url(byte[] b) { return B64E.encodeToString(b); }
+    public static byte[] b64urlDecode(String s) { return B64.dec(s); }
 }

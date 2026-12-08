@@ -180,6 +180,31 @@ final class History {
         });
     }
 
+    /** Guarda los flujos (cifrados igual que el historial: pueden contener tokens). */
+    void saveFlows(String json) {
+        io.submit(() -> {
+            try {
+                key();
+                Path tmp = dir.resolve("flows.aswf.tmp");
+                Files.writeString(tmp, seal(json), StandardCharsets.UTF_8);
+                Files.move(tmp, dir.resolve("flows.aswf"), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (Throwable t) {
+                fail("guardar los flujos", t);
+            }
+        });
+    }
+
+    /** Flujos guardados (JSON) o null. */
+    String loadFlows() {
+        try {
+            Path f = dir.resolve("flows.aswf");
+            return Files.exists(f) ? open(Files.readString(f, StandardCharsets.UTF_8)) : null;
+        } catch (Throwable t) {
+            fail("cargar los flujos", t);
+            return null;
+        }
+    }
+
     /** Borra TODO: sobrescribe los archivos con ceros y los elimina (la llave se conserva para nuevas pruebas). */
     void clearAll() {
         io.submit(() -> {
@@ -188,6 +213,7 @@ final class History {
                 for (Path p : ds) wipe(p);
             } catch (IOException ignored) { }
             wipe(dir.resolve("meta.aswm"));
+            wipe(dir.resolve("flows.aswf"));
             try {
                 PersistedObject r = api.persistence().extensionData();
                 r.deleteChildObject(LEGACY_RESULTS);

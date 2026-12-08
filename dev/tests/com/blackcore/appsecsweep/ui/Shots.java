@@ -27,7 +27,17 @@ public class Shots {
   @SuppressWarnings("unchecked") static <T> T proxy(Class<T> c, InvocationHandler h){ return (T)Proxy.newProxyInstance(Shots.class.getClassLoader(), new Class<?>[]{c}, h); }
   static String OUT = System.getProperty("shots.out", "/home/claude/manual-img/");
 
+  /** Como el editor de Burp: texto con scroll y campo de búsqueda abajo. */
+  static JPanel editorPanel(JTextArea t, JTextField find) {
+    JPanel p = new JPanel(new BorderLayout()); p.add(new JScrollPane(t), BorderLayout.CENTER);
+    JPanel s = new JPanel(new BorderLayout()); s.add(new JLabel(" Search: "), BorderLayout.WEST); s.add(find, BorderLayout.CENTER);
+    p.add(s, BorderLayout.SOUTH); return p;
+  }
+
   static JTextArea editorArea() { JTextArea a = new JTextArea(); a.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12)); a.setEditable(false); return a; }
+
+  /** Envío simulado (capturas de la pestaña Flujos). */
+  static java.util.function.Function<HttpRequest, burp.api.montoya.http.message.HttpRequestResponse> sender;
 
   /** Ventana principal simulada de Burp (para capturas con pantalla virtual). */
   static java.awt.Frame suiteFrame;
@@ -45,8 +55,10 @@ public class Shots {
     Map<String,String> prefs = new HashMap<>();
     Preferences pr = proxy(Preferences.class, (p,m,a) -> switch (m.getName()) { case "getString" -> prefs.get(a[0]); case "setString" -> prefs.put((String)a[0],(String)a[1]); default -> null; });
     Object ui = proxy(burp.api.montoya.ui.UserInterface.class, (p,m,a) -> {
-      if (m.getName().equals("createHttpRequestEditor")) { JTextArea t = editorArea(); return proxy(burp.api.montoya.ui.editor.HttpRequestEditor.class, (p2,m2,a2) -> {
-          if (m2.getName().equals("uiComponent")) return new JScrollPane(t);
+      if (m.getName().equals("createHttpRequestEditor")) { JTextArea t = editorArea(); JTextField find = new JTextField(); JPanel ed = editorPanel(t, find);
+        return proxy(burp.api.montoya.ui.editor.HttpRequestEditor.class, (p2,m2,a2) -> {
+          if (m2.getName().equals("uiComponent")) return ed;
+          if (m2.getName().equals("setSearchExpression")) find.setText((String) a2[0]);
           if (m2.getName().equals("setRequest")) t.setText(new String(((HttpRequest)a2[0]).toByteArray().getBytes(), StandardCharsets.UTF_8).replace("\r",""));
           if (m2.getName().equals("setSearchExpression")) search(t, (String) a2[0]);
           return null; }); }
@@ -58,7 +70,9 @@ public class Shots {
       return null; });
     Object pers = proxy(Persistence.class, (p,m,a) -> m.getName().equals("preferences") ? pr : null);
     Object log = proxy(burp.api.montoya.logging.Logging.class, (p,m,a) -> null);
-    return proxy(MontoyaApi.class, (p,m,a) -> switch (m.getName()) { case "userInterface" -> ui; case "persistence" -> pers; case "logging" -> log; default -> null; });
+    Object http = proxy(burp.api.montoya.http.Http.class, (p,m,a) -> m.getName().equals("sendRequest") && sender != null ? sender.apply((HttpRequest) a[0]) : null);
+    Object rep = proxy(burp.api.montoya.repeater.Repeater.class, (p,m,a) -> null);
+    return proxy(MontoyaApi.class, (p,m,a) -> switch (m.getName()) { case "userInterface" -> ui; case "persistence" -> pers; case "logging" -> log; case "http" -> http; case "repeater" -> rep; default -> null; });
   }
 
   /** Servidor simulado (QA) para producir resultados realistas con el clasificador real. */

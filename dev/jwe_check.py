@@ -14,7 +14,7 @@ def dec(tok):
     m.update(aad+b(iv)+b(ct)+(len(aad)*8).to_bytes(8,"big")); assert m.finalize()[:16]==b(tag),"tag"
     d=Cipher(algorithms.AES(ek),modes.CBC(b(iv))).decryptor(); pt=d.update(b(ct))+d.finalize(); u=sympad.PKCS7(128).unpadder(); return (u.update(pt)+u.finalize()).decode()
 print("Java->Python RSA-OAEP-256/A256GCM:", dec(open("java1.jwe").read()))
-print("Java->Python RSA-OAEP/A128CBC-HS256:", dec(open("java2.jwe").read()))
+print("Java->Python RSA-OAEP-256/A128CBC-HS256:", dec(open("java2.jwe").read()))
 h=e(json.dumps({"alg":"RSA-OAEP-256","enc":"A256GCM","kid":"py"}).encode()); cek=os.urandom(32); iv=os.urandom(12)
 out=AESGCM(cek).encrypt(iv,'{"desde":"python","ñ":1}'.encode(),h.encode())
 open("py.jwe","w").write(".".join([h,e(pub.encrypt(cek,oaep("RSA-OAEP-256"))),e(iv),e(out[:-16]),e(out[-16:])]))

@@ -1,0 +1,1 @@
+package burp.api.montoya.ui.editor.extension; public interface ExtensionProvidedEditor { void setRequestResponse(burp.api.montoya.http.message.HttpRequestResponse r); boolean isEnabledFor(burp.api.montoya.http.message.HttpRequestResponse r); String caption(); java.awt.Component uiComponent(); burp.api.montoya.ui.Selection selectedData(); boolean isModified(); }

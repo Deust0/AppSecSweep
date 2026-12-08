@@ -44,8 +44,11 @@ final class AnalysisPanel extends JPanel {
     private final MontoyaApi api;
     private final ResultStore store;
     private final ToolActions actions;
-    private final DefaultMutableTreeNode root = new DefaultMutableTreeNode(new Node("root", "Análisis", "root", List.of()));
+    private DefaultMutableTreeNode root = new DefaultMutableTreeNode(new Node("root", "Análisis", "root", List.of()));
     private final DefaultTreeModel model = new DefaultTreeModel(root);
+    private final JCheckBox lastRunOnly = new JCheckBox("Solo la última corrida de cada tarjeta");
+    /** Hubo cambios mientras la pestaña no se veía: se reconstruye al mostrarse. */
+    private boolean dirty;
     private final JTree tree = new JTree(model);
     private final JEditorPane detail = new JEditorPane("text/html", "");
     private final ItemsModel items = new ItemsModel();
@@ -67,6 +70,13 @@ final class AnalysisPanel extends JPanel {
         bar.add(btn("Copiar detalle (Markdown)", this::copyDetail));
         bar.add(btn("Exportar informe…", this::exportReport));
         bar.add(btn("Expandir todo", () -> { for (int i = 0; i < tree.getRowCount(); i++) tree.expandRow(i); }));
+        JButton del = btn("Eliminar…", this::deleteSelected);
+        del.setForeground(Palette.RED);
+        del.setToolTipText("Elimina la tarjeta, la corrida o el endpoint seleccionado en el árbol (tecla Supr)");
+        bar.add(del);
+        lastRunOnly.setToolTipText("Oculta las corridas anteriores para reducir el ruido");
+        lastRunOnly.addActionListener(e -> rebuild());
+        bar.add(lastRunOnly);
         JLabel hint = new JLabel("  Las pruebas del mismo tipo con la misma respuesta se agrupan. Doble clic en una prueba para ver request y response.");
         hint.setForeground(Palette.MUTED);
         bar.add(hint);
@@ -87,6 +97,15 @@ final class AnalysisPanel extends JPanel {
             }
         });
         tree.addTreeSelectionListener(e -> onSelect());
+        tree.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) { treePopup(e); }
+            @Override public void mouseReleased(MouseEvent e) { treePopup(e); }
+        });
+        tree.registerKeyboardAction(e -> deleteSelected(), KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_DELETE, 0), JComponent.WHEN_FOCUSED);
+        // Si hubo cambios con la pestaña oculta, se reconstruye al mostrarse (el árbol calcula sus filas ya visible)
+        addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing() && dirty) rebuild();
+        });
 
         detail.setEditable(false);
         itemsTable.setRowHeight(22);
@@ -123,14 +142,23 @@ final class AnalysisPanel extends JPanel {
     // ---------- Árbol ----------
 
     void rebuild() {
+        if (!isShowing()) { dirty = true; return; }
+        dirty = false;
         String selKey = selected == null ? null : selected.key();
         Set<String> expanded = new HashSet<>();
         for (int i = 0; i < tree.getRowCount(); i++) {
             TreePath p = tree.getPathForRow(i);
             if (tree.isExpanded(p) && ((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof Node n) expanded.add(n.key());
         }
-        List<Analysis.Group> all = Analysis.group(store.visible());
-        root.removeAllChildren();
+        List<Result> vis = store.visible();
+        if (lastRunOnly.isSelected()) {
+            Map<String, Integer> last = new HashMap<>();
+            for (Result r : vis) last.merge(r.group, r.run, Math::max);
+            vis = vis.stream().filter(r -> last.get(r.group) == r.run).toList();
+        }
+        List<Analysis.Group> all = Analysis.group(vis);
+        // Raíz nueva: el árbol recalcula todas sus filas (evita filas encimadas tras recargar el historial)
+        root = new DefaultMutableTreeNode(new Node("root", "Análisis", "root", List.of()));
         Map<String, DefaultMutableTreeNode> nodes = new LinkedHashMap<>();
         Map<String, List<Analysis.Group>> buckets = new LinkedHashMap<>();
         for (Analysis.Group g : all) {
@@ -149,7 +177,7 @@ final class AnalysisPanel extends JPanel {
             String k5 = k4 + "|" + g.verdict + "|" + g.signature;
             add(n4, new Node("group", g.label() + (g.snippet.isEmpty() ? "" : " — " + shorten(g.snippet, 70)), k5, List.of(g)));
         }
-        model.reload();
+        model.setRoot(root);
         TreePath toSelect = null;
         for (int i = 0; i < tree.getRowCount(); i++) {
             TreePath p = tree.getPathForRow(i);
@@ -162,7 +190,67 @@ final class AnalysisPanel extends JPanel {
             if (n.key().equals(selKey)) toSelect = p;
         }
         if (toSelect != null) tree.setSelectionPath(toSelect);
-        else if (all.isEmpty()) detail.setText("<html><body style='font-family:sans-serif;margin:10px;color:#6B7280'>Aún no hay pruebas en la tarjeta activa.</body></html>");
+        else detail.setText("<html><body style='font-family:sans-serif;margin:10px;color:#6B7280'>"
+                + (all.isEmpty() ? "Aún no hay pruebas en la tarjeta activa." : "Selecciona un nodo del árbol para ver su detalle. Clic derecho: eliminar tarjeta, corrida o endpoint.")
+                + "</body></html>");
+        tree.revalidate();
+        tree.repaint();
+    }
+
+    // ---------- Eliminar tarjeta / corrida / endpoint ----------
+
+    private void treePopup(MouseEvent e) {
+        if (!e.isPopupTrigger()) return;
+        TreePath p = tree.getPathForLocation(e.getX(), e.getY());
+        if (p == null) return;
+        tree.setSelectionPath(p);
+        Node n = (Node) ((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject();
+        JPopupMenu m = new JPopupMenu();
+        Analysis.Group g = n.groups().isEmpty() ? null : n.groups().get(0);
+        if (g != null) {
+            JMenuItem card = new JMenuItem("Eliminar la tarjeta \"" + g.tarjeta + "\" (todas sus corridas)");
+            card.addActionListener(a -> deleteNode("card", g));
+            m.add(card);
+            if (!n.level().equals("card")) {
+                JMenuItem run = new JMenuItem("Eliminar la corrida #" + g.run);
+                run.addActionListener(a -> deleteNode("run", g));
+                m.add(run);
+            }
+            if (n.level().equals("endpoint") || n.level().equals("module") || n.level().equals("group")) {
+                JMenuItem ep = new JMenuItem("Eliminar " + store.display(g.endpoint) + " de la corrida #" + g.run);
+                ep.addActionListener(a -> deleteNode("endpoint", g));
+                m.add(ep);
+            }
+        }
+        m.show(tree, e.getX(), e.getY());
+    }
+
+    private void deleteSelected() {
+        TreePath p = tree.getSelectionPath();
+        if (p == null || !(((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof Node n) || n.groups().isEmpty()) {
+            info("Selecciona en el árbol una tarjeta, una corrida o un endpoint.");
+            return;
+        }
+        Analysis.Group g = n.groups().get(0);
+        deleteNode(switch (n.level()) { case "card" -> "card"; case "run" -> "run"; default -> "endpoint"; }, g);
+    }
+
+    private void deleteNode(String level, Analysis.Group g) {
+        java.util.function.Predicate<Result> which = switch (level) {
+            case "card" -> r -> g.tarjeta.equals(r.group);
+            case "run" -> r -> g.tarjeta.equals(r.group) && r.run == g.run;
+            default -> r -> g.tarjeta.equals(r.group) && r.run == g.run && Objects.equals(r.endpoint, g.endpoint);
+        };
+        long n = store.all().stream().filter(which).count();
+        String what = switch (level) {
+            case "card" -> "la tarjeta \"" + g.tarjeta + "\" (todas sus corridas)";
+            case "run" -> "la corrida #" + g.run + " de \"" + g.tarjeta + "\"";
+            default -> store.display(g.endpoint) + " de la corrida #" + g.run;
+        };
+        if (JOptionPane.showConfirmDialog(this, "<html>Se eliminará " + Analysis.esc(what) + ": <b>" + n + "</b> prueba(s), también del historial local.<br>No se puede deshacer.</html>",
+                "Eliminar", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) return;
+        selected = null;
+        if (level.equals("card")) store.deleteGroup(g.tarjeta, true); else store.delete(which);
     }
 
     private static DefaultMutableTreeNode add(DefaultMutableTreeNode parent, Node n) {

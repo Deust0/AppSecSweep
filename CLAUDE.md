@@ -4,7 +4,7 @@ Extensión de Burp Suite (Java 17, Montoya API) que automatiza las pruebas inici
 de un banco: APIs vía APIM, microservicios directos, gatekeepers con cifrado (JWE o híbrido x-key/x-iv) y aplicaciones web.
 Autor/usuario: AppSec Engineer (pentester de APIs bancarias). Idioma de la UI, mensajes y documentación: **español**.
 
-## Estado actual: v0.4.2
+## Estado actual: v0.5.0
 Compilada y probada SOLO contra stubs de la Montoya API (`dev/stubs`) en un entorno sin Burp. **Lo primero en esta sesión:
 compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corregir cualquier diferencia de firmas**
 (`NoSuchMethodError`, `AbstractMethodError`). APIs de Montoya usadas que conviene verificar primero:
@@ -15,7 +15,7 @@ compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corr
 `Preferences.deleteString`, `PersistedObject.*` (solo para importar historial de la v0.3).
 
 ## Compilar, cargar, probar
-- `./gradlew jar` → `build/libs/appsec-sweep-0.4.2.jar` → Burp: Extensions → Installed → Add → Java.
+- `./gradlew jar` → `build/libs/appsec-sweep-0.5.0.jar` → Burp: Extensions → Installed → Add → Java.
 - Pruebas sin Burp (lógica, cifrado, clasificación, persistencia y vistas): compilar `src` + `dev/stubs` + `dev/tests` con `javac`
   (los stubs tienen *hooks* en `burp.api.montoya.testhooks.Hooks` para los métodos estáticos). `dev/tests` usa llaves de prueba en
   `/tmp/keys` (generarlas con openssl: `gk-*` = gatekeeper, `cli-*` = cliente). `dev/hybrid_server.py` y `dev/jwe_check.py`
@@ -74,10 +74,34 @@ compilar con la Montoya API real (`./gradlew jar`), cargar el jar en Burp y corr
 La v0.4.1 generaba una imagen sintética (`EvidenceImage`). Se conserva el release v0.4.1 en GitHub; no borrarlo.
 
 ## v0.4.2 — Captura real sobre Burp + "Qué se probó" resumido
-- `ui/BurpCapture`: captura de pantalla real (java.awt.Robot) de la ventana de Burp (`swingUtils().suiteFrame()`) con la
-  ventana de evidencia encima, y recuadros dibujados sobre la captura. **No generar imágenes nuevas** para la evidencia:
-  el usuario necesita evidenciar que se usa Burp. Ubica el texto con `JTextComponent.modelToView2D` dentro del editor; si no
-  lo encuentra, enmarca el panel. Resalta el payload con `HttpRequestEditor.setSearchExpression`.
+- `ui/BurpCapture`: captura SOLO la ventana de evidencia (panel `capture`: encabezado + editores de Burp, con `printAll`),
+  sin la ventana de Burp de atrás (el usuario no la quiere), y dibuja recuadros: payload, código HTTP y parte relevante de la
+  respuesta. Ubica el texto con `JTextComponent.modelToView2D` en el componente de texto más grande que lo contenga (ignora
+  el campo de búsqueda del editor); si no lo encuentra, enmarca el panel. Resalta el payload con `setSearchExpression`.
+- Copiar imagen/captura NO muestra diálogo de confirmación (`MessageWindow.flash` cambia el texto del botón un momento).
 - `ui/EvidenceText`: qué señalar (payload por diff contra la línea base, estado y evidencia de la respuesta).
 - `core/Analysis.tested()`: "sobre 1 endpoint", parámetros inyectados por ubicación y top 10 de payloads (`relevance()`).
 - `dev/Shots3.java`: capturas con pantalla virtual (`xvfb-run`) y una ventana "Burp" simulada.
+
+## v0.5.0 — Gatekeeper JWE dir, descifrado automático, flujos
+- **Cifrado** (`crypto/`): solo **RSA-OAEP-256** (`Jwe.rsaOaep256`, `RSA/ECB/OAEPWithSHA-256AndMGF1Padding` + MGF1 SHA-256);
+  se eliminaron RSA-OAEP (SHA-1) y RSA1_5/PKCS1 por pedido del usuario (eran sospechosos de incompatibilidad con el backend).
+  `Jwe.encryptDir/decryptDir`: header fijo `{"alg":"dir","enc":"A256GCM"}`, IV explícito (= x-iv), valida alg/enc, IV 12 bytes,
+  tag 128 bits, clave cifrada vacía y advierte si IV del JWE ≠ x-iv. `Hybrid.ContentFormat` (AES_RAW | JWE_DIR),
+  `KeyFormat` (BINARY | BASE64; al descifrar `aesKeyFrom` detecta ambos), `Placement.PARAMS_JWE` + `ParamScope`/`paramFields`.
+  `B64.dec` acepta Base64 y Base64URL. `CryptoLog`: protected header/iv/ciphertext/tag + validaciones; nunca la llave
+  (solo huella SHA-256); se publica en el Output de Burp. `cli/JweTool`: generador por línea de comandos.
+- `core/LiveCrypto` + `ui/CryptoEditors`: pestaña "AppSec Sweep 🔓" en editores de request/response de Burp (descifra;
+  en Repeater, editar el texto plano recifra), sesiones recordadas (x-key → llave/IV) y un único `HttpHandler`
+  con `X-ASW-Flujo` (flujo previo) y luego `X-ASW-Cifrar` (cifrado al vuelo).
+- `Transport`: en PARAMS_JWE el request lógico conserva los parámetros en claro en su lugar (excepción a la convención del
+  cuerpo); `sealParams`, `unwrapParams`, `withPlainParams`; respuestas JWE_DIR: cada JWE del JSON se descifra en su lugar.
+- **Flujos** (`core/flow`): `Flow` (pasos, variables, extractores, condiciones, onlyIf, reuso/alteración del cable),
+  `FlowRunner` (sustituye `{{var}}`/`$VAR:var$`, cifra por ambiente, extrae, evalúa), `FlowGenerator` (1–3 flujos:
+  cripto, IDOR, auth, negocio, inyección SQL; no disruptivos). Módulo `Profile.M_FLOW` en las corridas (Engine paso 8),
+  pestaña `ui/FlowsPanel`, persistencia cifrada `flows.aswf`. Stepper (AGPL) solo como inspiración: no copiar su código.
+- Historial: eliminar corrida/tarjeta/endpoint desde Análisis (clic derecho, Supr) y "Eliminar corrida…" en Tarjetas;
+  árboles con `setRoot` y reconstrucción diferida hasta que la pestaña se muestra; la UI se construye en el EDT.
+- Pruebas nuevas: `dev/tests/.../core/T6` (descifrado automático), `T7` (flujos contra backend simulado), `dev/Shots4`
+  (captura de la pestaña Flujos con xvfb-run). `T4` cubre JWE_DIR, llave Base64 y PARAMS_JWE; `dev/hybrid_server.py`
+  verifica JWE_DIR con Python `cryptography`.

@@ -49,7 +49,7 @@ final class SummaryPanel extends JPanel {
         copy.addActionListener(e -> {
             BufferedImage img = SummaryPainter.render(data, title(), 2.0);
             Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new ImageSelection(img), null);
-            JOptionPane.showMessageDialog(this, "Imagen copiada: pégala directamente en el informe (Ctrl+V).", "AppSec Sweep", JOptionPane.INFORMATION_MESSAGE);
+            MessageWindow.flash((JButton) e.getSource(), "✔ Copiada");
         });
         JButton png = new JButton("Guardar PNG");
         png.addActionListener(e -> Exporter.save(this, api, "resumen-appsec-sweep.png",

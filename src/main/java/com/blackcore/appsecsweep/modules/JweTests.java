@@ -64,16 +64,7 @@ public final class JweTests {
             }
             add(out, "dir".equals(prm.alg) ? "Cifrado con secreto incorrecto" : "Cifrado con llave pública incorrecta", base.withBody(c.transport.wrap(Jwe.encrypt(plain, wp))),
                     "Solo debe descifrar lo cifrado con su llave pública");
-            // 7) Algoritmos no configurados (downgrade)
-            if (!"dir".equals(prm.alg)) {
-                for (String alg : List.of("RSA1_5", "RSA-OAEP", "RSA-OAEP-256")) {
-                    if (alg.equals(prm.alg)) continue;
-                    Jwe.Params ap = copy(prm);
-                    ap.alg = alg;
-                    add(out, "alg " + alg + " (no configurado)", base.withBody(c.transport.wrap(Jwe.encrypt(plain, ap))),
-                            alg.equals("RSA1_5") ? "Downgrade a RSA1_5 (vulnerable a Bleichenbacher)" : "Solo debe aceptar el alg configurado (" + prm.alg + ")");
-                }
-            }
+            // 7) enc no configurados (solo se usa RSA-OAEP-256 para la llave; no se generan RSA-OAEP SHA-1 ni RSA1_5)
             for (String enc : List.of("A128CBC-HS256", "A128GCM")) {
                 if (enc.equals(prm.enc)) continue;
                 Jwe.Params ep = copy(prm);

@@ -1,4 +1,4 @@
-# AppSec Sweep — revisión de seguridad (v0.4.0)
+# AppSec Sweep — revisión de seguridad (v0.5.0)
 
 ## Flujo de datos
 | Dato | Dónde vive | Sale de Burp |
@@ -46,3 +46,11 @@ direcciones locales del servidor probado (127.0.0.1, [::1], 169.254.169.254) y s
 - Guarda las llaves de QA fuera del repositorio y referencia secretos con `${env:...}` o `${file:...}`.
 - Antes de compartir evidencia, verifica que "Enmascarar secretos" esté activo.
 - Usa "Borrar TODO el historial" al cerrar una tarjeta si el proyecto se va a compartir.
+
+## Cambios de la v0.5
+- Solo RSA-OAEP-256 para la llave de sesión (sin OAEP SHA-1 ni PKCS#1 v1.5).
+- El log criptográfico nunca incluye la llave AES (solo longitud y huella SHA-256); IV, ciphertext y tag sí, porque viajan en claro.
+- Flujos y sesiones de cifrado: los flujos se guardan cifrados (AES-256-GCM) en `flows.aswf`; las sesiones x-key → llave/IV
+  solo viven en memoria (máx. 2000) y se pierden al descargar la extensión.
+- Los flujos generados son no disruptivos: sin sleep, callbacks ni sentencias SQL que modifiquen datos.
+- `X-ASW-Flujo` y `X-ASW-Cifrar` se quitan del request antes de enviarlo; los pasos de un flujo nunca reenvían `X-ASW-Flujo`.

@@ -48,6 +48,7 @@ final class MessageWindow extends JPanel {
     private final JCheckBox annotate = new JCheckBox("Recuadros", true);
     private JComponent reqPanel, respPanel, reqPlainPanel, respPlainPanel;
     private Component reqUi, respUi;
+    private JButton copyBtn;
 
     MessageWindow(MontoyaApi api, ResultStore store, ToolActions actions, List<Result> list, int index) {
         super(new BorderLayout());
@@ -104,9 +105,10 @@ final class MessageWindow extends JPanel {
         b2c.setFont(b2c.getFont().deriveFont(Font.BOLD));
         bar.add(b2c);
         bar.add(btn("Enviar a Repeater", () -> api.repeater().sendToRepeater(current().rr.request(), "ASW #" + current().id)));
-        bar.add(btn("Copiar captura", this::copyImage));
+        copyBtn = btn("Copiar captura", this::copyImage);
+        bar.add(copyBtn);
         bar.add(btn("Guardar PNG", () -> burpShot(img -> Exporter.save(this, api, "evidencia-" + current().id + ".png", f -> ImageIO.write(img, "png", f)))));
-        annotate.setToolTipText("Captura la ventana de Burp y enmarca el payload, la respuesta y la evidencia");
+        annotate.setToolTipText("Enmarca en la captura el payload, el código HTTP y la parte relevante de la respuesta");
         bar.add(annotate);
         bar.add(btn("Copiar texto", () -> actions.copyEvidence(List.of(current()))));
         JToggleButton vertical = new JToggleButton("Vertical");
@@ -187,18 +189,12 @@ final class MessageWindow extends JPanel {
     }
 
     /**
-     * Captura de pantalla real de la ventana de Burp (con esta ventana encima) y, si "Recuadros" está marcado,
-     * recuadros sobre el payload en el request, la línea de estado y la evidencia en la respuesta.
+     * Captura de la ventana de evidencia (encabezado + request | response, sin la barra de botones ni la ventana de
+     * atrás) y, si "Recuadros" está marcado, recuadros sobre el payload, el código HTTP y la parte relevante de la respuesta.
      */
     void burpShot(java.util.function.Consumer<BufferedImage> done) {
-        Window burp = api.userInterface().swingUtils().suiteFrame();
-        Window self = frame != null ? frame : SwingUtilities.getWindowAncestor(this);
-        if (self != null && burp != null && !burp.getBounds().intersects(self.getBounds())) {
-            // La evidencia debe verse sobre la ventana de Burp
-            self.setLocationRelativeTo(burp);
-        }
         prepareHighlights();
-        BurpCapture.capture(burp, self, () -> annotate.isSelected() ? boxes() : List.of(), done,
+        BurpCapture.capture(capture, () -> annotate.isSelected() ? boxes() : List.of(), done,
                 msg -> JOptionPane.showMessageDialog(this, msg, "AppSec Sweep", JOptionPane.WARNING_MESSAGE));
     }
 
@@ -238,29 +234,27 @@ final class MessageWindow extends JPanel {
         Component respC = plain ? respPlain : respUi;
         Result r = current();
         List<BurpCapture.Box> out = new java.util.ArrayList<>();
-        Rectangle head = BurpCapture.onScreen(chip.getParent() == null ? null : chip.getParent().getParent());
-        if (head != null) out.add(new BurpCapture.Box(head, "Prueba: " + Profile.shortName(r.test.module) + " · " + r.verdict.label, Palette.strong(r.verdict)));
 
         boolean any = false;
         int n = 0;
         for (EvidenceText.Mark m : reqMarks) {
-            if (n++ >= 3) break;
-            Rectangle at = BurpCapture.locate(reqC, needle(reqText, m), m.start());
+            if (n++ >= 2) break;
+            Rectangle at = BurpCapture.locate(reqC, needle(reqText, m), m.start(), capture);
             if (at != null) { out.add(new BurpCapture.Box(at, m.label(), m.color())); any = true; }
         }
         if (!any) {
-            Rectangle p = BurpCapture.onScreen(plain ? reqPlainPanel : reqPanel);
+            Rectangle p = BurpCapture.bounds(plain ? reqPlainPanel : reqPanel, capture);
             String what = !reqNotes.isEmpty() ? reqNotes.get(0)
                     : "Request · " + r.test.param + " = " + EvidenceText.clip(ResultStore.printable(r.test.payload), 50);
             if (p != null) out.add(new BurpCapture.Box(p, what, EvidenceText.PAYLOAD));
         }
         any = false;
         for (EvidenceText.Mark m : respMarks) {
-            Rectangle at = BurpCapture.locate(respC, needle(respText, m), m.start());
+            Rectangle at = BurpCapture.locate(respC, needle(respText, m), m.start(), capture);
             if (at != null) { out.add(new BurpCapture.Box(at, m.label(), m.color())); any = true; }
         }
         if (!any) {
-            Rectangle p = BurpCapture.onScreen(plain ? respPlainPanel : respPanel);
+            Rectangle p = BurpCapture.bounds(plain ? respPlainPanel : respPanel, capture);
             if (p != null) out.add(new BurpCapture.Box(p, "Response · HTTP " + r.status + " · " + r.verdict.label, Palette.strong(r.verdict)));
         }
         return out;
@@ -273,9 +267,19 @@ final class MessageWindow extends JPanel {
                 @Override public boolean isDataFlavorSupported(DataFlavor f) { return DataFlavor.imageFlavor.equals(f); }
                 @Override public Object getTransferData(DataFlavor f) { return img; }
             }, null);
-            JOptionPane.showMessageDialog(this, "Captura de Burp copiada" + (annotate.isSelected() ? " con recuadros" : "")
-                    + ": pégala en el informe con Ctrl+V.", "AppSec Sweep", JOptionPane.INFORMATION_MESSAGE);
+            flash(copyBtn, "✔ Copiada");
         });
+    }
+
+    /** Confirmación sin diálogo: el botón muestra un texto por un momento. */
+    static void flash(JButton b, String text) {
+        if (b == null) return;
+        String old = b.getText();
+        if (old.equals(text)) return;
+        b.setText(text);
+        Timer t = new Timer(1200, e -> b.setText(old));
+        t.setRepeats(false);
+        t.start();
     }
 
     private static JComponent titled(Component c, String t) {

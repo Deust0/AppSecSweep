@@ -10,66 +10,35 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Captura de pantalla REAL de la ventana de Burp (con la ventana de evidencia encima, si está abierta) y recuadros
- * dibujados sobre ella. No se genera una imagen nueva: la evidencia muestra que la prueba se hizo con Burp.
+ * Captura de la ventana de evidencia (request | response con los editores de Burp), sin la ventana de atrás,
+ * y recuadros dibujados sobre ella: payload, código HTTP y la parte relevante de la respuesta.
  */
 final class BurpCapture {
     private BurpCapture() {}
 
-    /** Recuadro a dibujar, en coordenadas de pantalla. */
+    /** Recuadro a dibujar, en coordenadas del área capturada. */
     record Box(Rectangle screen, String label, Color color) {}
 
-    /** ¿Se puede capturar la pantalla en este entorno? */
-    static boolean available() {
-        return !GraphicsEnvironment.isHeadless();
-    }
-
     /**
-     * Trae las ventanas al frente, espera a que se pinten y captura la zona que ocupan (Burp + ventana de evidencia).
-     * {@code boxes} se calcula justo antes de capturar (después del scroll/resaltado). Llamar desde el EDT.
+     * Espera a que los editores terminen de desplazarse/resaltar y captura {@code area} tal como se ve en pantalla.
+     * {@code boxes} se calcula justo antes de capturar, en coordenadas de {@code area}. Llamar desde el EDT.
      */
-    static void capture(Window burp, Window evidence, java.util.function.Supplier<List<Box>> boxes,
+    static void capture(JComponent area, java.util.function.Supplier<List<Box>> boxes,
                         Consumer<BufferedImage> done, Consumer<String> error) {
-        if (!available()) { error.accept("No hay pantalla disponible para capturar la ventana de Burp."); return; }
-        if (burp instanceof Frame f && (f.getExtendedState() & Frame.ICONIFIED) != 0) f.setExtendedState(f.getExtendedState() & ~Frame.ICONIFIED);
-        if (burp != null) burp.toFront();
-        if (evidence != null && evidence != burp) { evidence.toFront(); evidence.requestFocus(); }
-        Timer t = new Timer(450, e -> {
+        Timer t = new Timer(250, e -> {
             try {
-                Rectangle area = burp != null && burp.isShowing() ? burp.getBounds() : null;
-                if (evidence != null && evidence.isShowing()) area = area == null ? evidence.getBounds() : area.union(evidence.getBounds());
-                if (area == null) { error.accept("La ventana de Burp no está visible."); return; }
-                area = area.intersection(screenBounds());
-                if (area.isEmpty()) { error.accept("La ventana de Burp está fuera de la pantalla."); return; }
-                List<Box> bs = new ArrayList<>(boxes.get());
-                if (burp != null && burp.isShowing()) {
-                    Rectangle top = burpIdentity(burp);
-                    if (top != null) bs.add(0, new Box(top, "Burp Suite", new Color(0xE8710A)));
-                }
-                BufferedImage shot = new Robot().createScreenCapture(area);
-                done.accept(draw(shot, area.getLocation(), bs));
+                if (area.getWidth() <= 0 || area.getHeight() <= 0) { error.accept("La ventana de evidencia no está visible."); return; }
+                BufferedImage shot = new BufferedImage(area.getWidth(), area.getHeight(), BufferedImage.TYPE_INT_RGB);
+                Graphics2D g = shot.createGraphics();
+                area.printAll(g);
+                g.dispose();
+                done.accept(draw(shot, new Point(0, 0), boxes.get()));
             } catch (Exception ex) {
-                error.accept("No se pudo capturar la pantalla: " + ex.getMessage());
+                error.accept("No se pudo capturar la ventana: " + ex.getMessage());
             }
         });
         t.setRepeats(false);
         t.start();
-    }
-
-    /** Barra de título + barra de pestañas de Burp: identifica la herramienta en la captura. */
-    private static Rectangle burpIdentity(Window burp) {
-        Rectangle b = burp.getBounds();
-        int h = burp.getInsets().top;
-        if (burp instanceof RootPaneContainer rp && rp.getRootPane().getJMenuBar() != null) h += rp.getRootPane().getJMenuBar().getHeight();
-        if (h < 12) h = 34;
-        return new Rectangle(b.x + 2, b.y + 2, b.width - 4, h);
-    }
-
-    private static Rectangle screenBounds() {
-        Rectangle all = new Rectangle();
-        for (GraphicsDevice d : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices())
-            all = all.union(d.getDefaultConfiguration().getBounds());
-        return all;
     }
 
     /** Dibuja los recuadros (borde grueso + etiqueta) sobre la captura. */
@@ -173,25 +142,31 @@ final class BurpCapture {
     // Ubicar texto dentro de los editores de Burp
     // ======================================================================
 
-    /** Primer componente de texto visible dentro del editor (Burp usa componentes Swing de texto). */
-    static JTextComponent textComponent(Component root) {
-        if (root instanceof JTextComponent t && t.isShowing()) return t;
-        if (root instanceof Container c)
-            for (Component ch : c.getComponents()) {
-                JTextComponent t = textComponent(ch);
-                if (t != null) return t;
-            }
-        return null;
+    /** Componentes de texto visibles dentro del editor (el área del mensaje y, en Burp, también su buscador). */
+    static void textComponents(Component root, List<JTextComponent> out) {
+        if (root instanceof JTextComponent t && t.isShowing()) out.add(t);
+        if (root instanceof Container c) for (Component ch : c.getComponents()) textComponents(ch, out);
     }
 
     /**
-     * Recuadro en pantalla de {@code needle} dentro del editor; desplaza el editor para que se vea.
-     * Devuelve null si no se encontró el texto (se usará el recuadro del panel completo).
+     * Recuadro de {@code needle} dentro del editor, en coordenadas de {@code relativeTo}; desplaza el editor para que se
+     * vea. Busca en el componente de texto más grande que lo contenga (ignora el campo de búsqueda del editor).
+     * Devuelve null si no se encontró el texto (se enmarca el panel completo).
      */
-    static Rectangle locate(Component editor, String needle, int fromIndex) {
+    static Rectangle locate(Component editor, String needle, int fromIndex, Component relativeTo) {
         if (needle == null || needle.isBlank() || editor == null || !editor.isShowing()) return null;
-        JTextComponent t = textComponent(editor);
-        if (t == null) return null;
+        List<JTextComponent> ts = new ArrayList<>();
+        textComponents(editor, ts);
+        ts.sort((x, y) -> Integer.compare(y.getWidth() * y.getHeight(), x.getWidth() * x.getHeight()));
+        for (JTextComponent t : ts) {
+            if (t instanceof JTextField) continue;
+            Rectangle r = locateIn(t, needle, fromIndex, relativeTo);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    private static Rectangle locateIn(JTextComponent t, String needle, int fromIndex, Component relativeTo) {
         try {
             String text = t.getDocument().getText(0, t.getDocument().getLength());
             int i = text.indexOf(needle, Math.max(0, Math.min(fromIndex, text.length())));
@@ -206,24 +181,20 @@ final class BurpCapture {
             Rectangle2D z = t.modelToView2D(Math.max(i, end));
             if (a == null || z == null) return null;
             Rectangle r = a.getBounds().union(z.getBounds());
-            if (z.getY() > a.getY()) r = new Rectangle(0, (int) a.getY(), t.getWidth(), (int) (z.getMaxY() - a.getY())); // ocupa varias líneas
+            if (z.getY() > a.getY()) r = new Rectangle(0, (int) a.getY(), t.getWidth(), (int) (z.getMaxY() - a.getY())); // varias líneas
             r.grow(4, 3);
             t.scrollRectToVisible(r);
-            Rectangle visible = t.getVisibleRect();
-            Rectangle on = r.intersection(visible);
+            Rectangle on = r.intersection(t.getVisibleRect());
             if (on.isEmpty()) return null;
-            Point p = on.getLocation();
-            SwingUtilities.convertPointToScreen(p, t);
-            return new Rectangle(p.x, p.y, on.width, on.height);
+            return SwingUtilities.convertRectangle(t, on, relativeTo);
         } catch (Exception e) {
             return null;
         }
     }
 
-    /** Recuadro en pantalla de un componente completo. */
-    static Rectangle onScreen(Component c) {
+    /** Recuadro de un componente completo, en coordenadas de {@code relativeTo}. */
+    static Rectangle bounds(Component c, Component relativeTo) {
         if (c == null || !c.isShowing()) return null;
-        Point p = c.getLocationOnScreen();
-        return new Rectangle(p.x, p.y, c.getWidth(), c.getHeight());
+        return SwingUtilities.convertRectangle(c.getParent(), c.getBounds(), relativeTo);
     }
 }

@@ -1,4 +1,4 @@
-# AppSec Sweep 0.4 — extensión de Burp Suite
+# AppSec Sweep 0.5 — extensión de Burp Suite
 
 Pruebas iniciales automatizadas para tarjetas de seguridad sobre **APIs vía APIM, micros directos o en dominios,
 gatekeepers con JWE (internos, URL pública de testing o detrás de APIM) y aplicaciones web**.
@@ -17,7 +17,7 @@ Cada prueba sale como evidencia: también lo que **sí** está controlado.
 
 ## 1. Compilar y cargar
 ```bash
-./gradlew jar                       # resultado: build/libs/appsec-sweep-0.4.2.jar
+./gradlew jar                       # resultado: build/libs/appsec-sweep-0.5.0.jar
 ```
 Burp → Extensions → Installed → Add → Java → selecciona el jar. Si ya tenías una versión anterior, quítala primero.
 
@@ -35,7 +35,8 @@ Burp → Extensions → Installed → Add → Java → selecciona el jar. Si ya 
    - **Resultados**: tabla ordenada por tarjeta → corrida → endpoint → tipo → parámetro, con filtros y visor Request · Response ·
      Texto plano (cifrado) · Detalle. **Doble clic** abre la ventana de evidencia (sección 2d).
    - **Tarjetas e historial**: árbol Tarjeta/HU → endpoints con conteos. Crear, renombrar, mover endpoints entre tarjetas,
-     alias de endpoints, eliminar selección o **borrar todo el historial**.
+     alias de endpoints, eliminar selección, **eliminar corrida…** (un escaneo concreto) o **borrar todo el historial**.
+   - **Flujos**: secuencias de pasos con variables para verificar una hipótesis (sección 8).
    - En el encabezado: **Tarjeta / HU activa** (filtra Resumen, Resultados, contadores y exportaciones) y
      **Enmascarar secretos al copiar/exportar** (activado por defecto).
 
@@ -172,18 +173,17 @@ ui/     MainTab, AnalysisPanel, ResultsPanel, MessageWindow (evidencia), CryptoP
 util/   Json, Redactor
 ```
 
-## 4c. Captura de evidencia sobre Burp (v0.4.2)
-En la ventana de evidencia (doble clic en un resultado), **Copiar captura** y **Guardar PNG** toman una **captura de pantalla real
-de la ventana de Burp** (con la ventana de evidencia encima) para que el informe muestre que la prueba se hizo con Burp. No se
-genera una imagen nueva. También en clic derecho → *Copiar captura de Burp con recuadros (evidencia)*.
+## 4c. Captura de evidencia (v0.4.2)
+En la ventana de evidencia (doble clic en un resultado), **Copiar captura** y **Guardar PNG** capturan esa ventana tal como se ve
+(encabezado de la prueba + request | response en los editores de Burp), sin la ventana de atrás ni la barra de botones.
+**Copiar** no muestra diálogo: el botón indica "✔ Copiada" un momento y la imagen queda en el portapapeles (Ctrl+V).
+También en clic derecho → *Copiar captura con recuadros (evidencia)*.
 Con la casilla **Recuadros** (marcada por defecto) se dibujan sobre la captura:
-- **Naranja**: barra de Burp Suite (identifica la herramienta).
-- **Color del resultado**: encabezado de la prueba (tipo y resultado), línea de estado HTTP y la parte de la respuesta que sostiene
-  el veredicto (indicador, error, valor reflejado, cabecera, mensaje de rechazo).
 - **Azul**: dónde se colocó el payload en el request (diferencia contra la línea base); además Burp lo resalta con su búsqueda.
   Si la prueba elimina una cabecera, la etiqueta lo indica (✂).
-- Las etiquetas se ubican en zonas vacías de la captura, con línea guía al recuadro.
-La captura usa la pantalla local (java.awt.Robot); nada sale de la máquina. Requiere que la ventana de Burp esté visible.
+- **Color del resultado**: código HTTP y la parte de la respuesta del servidor que sostiene el veredicto (indicador, error,
+  valor reflejado, cabecera, mensaje de rechazo).
+- Las etiquetas se ubican en zonas vacías, con línea guía al recuadro. La imagen se genera en memoria; nada sale de la máquina.
 
 ## 4d. "Qué se probó" en el informe exportado (v0.4.2)
 Cada detalle indica el **endpoint**, los **parámetros inyectados** agrupados por ubicación (Body, Request parameters (query),
@@ -192,3 +192,83 @@ límite; sean o no explotables) en lugar de la lista completa. Ejemplo:
 
 > Se enviaron 114 variante(s) sobre 1 endpoint (POST api-qa…/api/v1/pagos), inyectando en 7 parámetro(s) — Body: monto,
 > referencia, cuentaDestino… · Request parameters (query): origen, canal. Payloads más relevantes (10 de 65 distintos): `'` `<` `../` …
+
+## 4e. Esquema del gatekeeper: x-key / x-iv + JWE dir/A256GCM (v0.5)
+Pestaña **Cifrado** → esquema híbrido → **Contenido cifrado = JWE_DIR**:
+1. Por request se generan una llave AES-256 y un IV de **12 bytes**.
+2. El contenido (`data`, el body o cada parámetro) es un JWE compacto con header **`{"alg":"dir","enc":"A256GCM"}`**,
+   la llave AES como CEK, **el mismo IV que viaja en `x-iv`** y tag de **128 bits** (AAD = protected header).
+3. `x-key` = **RSA-OAEP-256** (`RSA/ECB/OAEPWithSHA-256AndMGF1Padding`, MGF1 SHA-256) de la llave AES. Ya no se usan
+   OAEP con SHA-1 ni PKCS#1 v1.5 (ni al cifrar ni al descifrar).
+4. **Llave AES dentro de x-key**: `BINARY` (32 bytes) o `BASE64` (su texto Base64). Al descifrar se detectan ambos casos.
+5. `x-key`, `x-iv` y las partes del JWE se leen en **Base64URL o Base64** (con o sin relleno) de forma nativa.
+6. Al descifrar se valida: header `alg=dir` y `enc=A256GCM`, IV de 12 bytes, tag de 128 bits y que **el IV del JWE coincida
+   con `x-iv`** (si no coincide se advierte en el log).
+7. **Respuesta SAME_KEY**: se descifra con la misma llave e IV del request (mismos `x-key`/`x-iv`).
+
+**Log del proceso criptográfico** (Extensions → AppSec Sweep → Output y pestaña 🔓): `protected header:`, `iv:`,
+`ciphertext:`, `tag:`, envoltura RSA, formato de la llave y cada validación. La llave AES nunca se escribe: solo su
+longitud y huella SHA-256 (para compararla con la del backend). Se desactiva en la pestaña Cifrado.
+
+**Encrypt Query Param as JWE** (`Texto cifrado en = PARAMS_JWE`): cada parámetro elegido se cifra como JWE por separado
+(mismo esquema y mismo IV de `x-iv`). **Parámetros JWE en**: `QUERY` (GET), `BODY` (POST: form o JSON) o `BOTH`.
+**Parámetros a cifrar**: lista separada por comas, o vacío para usar los que vengan como JWE en el request capturado
+(identificación automática de campos) o, si no hay, todos los del alcance. En las corridas los parámetros se fuzzean en
+claro y se cifran al enviar; las respuestas con campos JWE se descifran campo por campo.
+
+**Generador por línea de comandos** (sin Burp):
+```bash
+java -cp appsec-sweep-0.5.0.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -aes-payload payload.json
+```
+```bash
+java -cp appsec-sweep-0.5.0.jar com.blackcore.appsecsweep.cli.JweTool -key KEY -iv IV -aes-payload payload.json -rsa-pub gatekeeper.pem
+```
+```bash
+java -cp appsec-sweep-0.5.0.jar com.blackcore.appsecsweep.cli.JweTool -x-key X_KEY -x-iv X_IV -rsa-priv privada.pem -decrypt JWE
+```
+`KEY`/`IV` en Base64 o Base64URL. Sin `-iv` se genera uno; el IV pasado es el que queda dentro del JWE y en `x-iv`.
+`-key-format base64` cifra con RSA el texto Base64 de la llave en vez de los 32 bytes.
+
+## 4f. Descifrado automático en Burp (v0.5)
+En Proxy, Repeater, Logger e historial aparece la pestaña **AppSec Sweep 🔓** en el request y en la response cuando el host
+coincide con un perfil de cifrado y el mensaje viene cifrado: lee `x-key`/`x-iv`, descifra RSA → llave AES, luego AES-GCM
+(JWE) sobre `data` o los parámetros, y la respuesta con la misma llave/IV. Debajo, el log del proceso.
+- Tráfico de la app real: requiere la **privada del gatekeeper (QA)** en el perfil (la `x-key` va cifrada con su pública).
+- En **Repeater** el texto plano es editable: al volver a la pestaña Raw, el request sale **recifrado** con llave e IV nuevos
+  y su respuesta se descifra con esa sesión (no hace falta la llave privada del gatekeeper).
+- **Cifrado al vuelo**: escribe el request en claro en Repeater y agrega `X-ASW-Cifrar: 1` (o el nombre del perfil); la
+  extensión lo cifra justo antes de enviarlo y quita la cabecera.
+
+## 8. Flujos (v0.5)
+Inspirado en los flujos de n8n / Postman y en las secuencias de Stepper (solo los conceptos; el código es propio).
+Un **flujo** es una secuencia de pasos que comparten variables para verificar una hipótesis siguiendo el comportamiento
+del backend hasta llegar (o no) a una respuesta vulnerable.
+- **Generar**: clic derecho en un request → **AppSec Sweep → Generar flujos**: crea los **1 a 3 más relevantes** según el
+  request (si viene cifrado se descifra primero):
+  - **Gatekeeper: replay e integridad** (perfil de cifrado): línea base, replay exacto, tag del JWE alterado, IV del JWE
+    distinto de `x-iv`, `x-iv` alterado, sin `x-key`.
+  - **IDOR / BOLA** (IDs en ruta, query, form o JSON): línea base, otro ID, otro ID sin credenciales.
+  - **Autenticación y sesión** (Authorization/Cookie): sin credenciales, firma del token alterada, JWT `alg=none`.
+  - **Regla de negocio** (montos): monto negativo, cero y con 3 decimales.
+  - **Confirmación de inyección SQL** (texto): comilla simple → dos comillas (solo si la primera cambió la respuesta) →
+    concatenación `'||'` (solo si la anterior se recuperó). No disruptivo: sin sleep, sin OR 1=1 ni sentencias que escriban.
+- **Corridas**: el tipo de prueba **Flujos** (activado por defecto) genera y ejecuta esos flujos para cada endpoint; sus pasos
+  con condiciones aparecen en Resumen / Análisis / Resultados como cualquier otra prueba, y los flujos quedan en la pestaña.
+- **Editar y ejecutar** (pestaña Flujos): variables iniciales; por paso, plantilla del request **en texto plano**
+  (se cifra con el perfil del ambiente), **extraer variables** (regex con grupo 1, `$.json.path`, cabecera, status, largo),
+  **condiciones** con veredicto (`STATUS_IN`, `ACCEPTED`, `REJECTED`, `BODY_MATCH`, `BODY_NOT_MATCH`, `ACCEPTED_SAME_AS N`,
+  `ACCEPTED_DIFFERENT_FROM N`, `STATUS_SAME_AS N`, `STATUS_DIFFERENT_FROM N`), **solo si…** (condición sobre el paso
+  anterior) y **reusar el cable de un paso** con alteración (replay, tag, IV, sin x-key). Variables: `{{nombre}}` o
+  `$VAR:nombre$`; tras cada paso N: `{{pasoN.status}}`, `{{pasoN.length}}`, `{{pasoN.body}}`.
+  Botones: Ejecutar flujo, Ejecutar hasta el paso seleccionado, Agregar resultado al análisis, Paso a Repeater,
+  Importar/Exportar JSON. Los flujos se guardan cifrados en el historial local (`flows.aswf`).
+- **Desde Repeater** (como `X-Stepper-Execute-Before`): agrega `X-ASW-Flujo: nombre del flujo`; antes de enviar se ejecuta
+  el flujo y se reemplazan `{{variables}}` / `$VAR:variable$` del request con los valores obtenidos (p. ej. un token
+  renovado). Combinable con `X-ASW-Cifrar: 1` (primero el flujo, luego el cifrado).
+
+## 2e. Limpiar ruido: eliminar tarjetas y corridas (v0.5)
+- **Análisis por tipo**: clic derecho en el árbol → eliminar la tarjeta, la corrida o el endpoint de esa corrida (también botón
+  **Eliminar…** o tecla Supr). Casilla **Solo la última corrida de cada tarjeta** para ocultar escaneos anteriores.
+- **Tarjetas e historial**: **Eliminar corrida…** lista las corridas de la tarjeta (fecha y número de pruebas) para borrar una o varias.
+- Al recargar la extensión, los árboles se arman cuando la pestaña se muestra y con una raíz nueva: se corrige el desorden de
+  filas que obligaba a hacer clic en cada prueba.
